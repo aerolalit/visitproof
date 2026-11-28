@@ -177,6 +177,8 @@ function validateTranscript(raw: unknown): Transcript {
 export function createServer(options: ServerOptions = {}): http.Server {
   const defaultChecklist = resolve("samples/sample-checklist.json");
   const defaultTranscript = resolve("samples/sample-transcript.json");
+  const defaultPhotosDir = resolve("samples/photos");
+  const defaultSeedAnalysis = resolve("samples/sample-seed-analysis.json");
   const checklistPath =
     options.checklistPath ??
     process.env.CHECKLIST ??
@@ -185,7 +187,10 @@ export function createServer(options: ServerOptions = {}): http.Server {
     options.transcriptPath ??
     process.env.TRANSCRIPT ??
     (existsSync(defaultTranscript) ? defaultTranscript : undefined);
-  const photosDir = options.photosDir ?? process.env.PHOTOS_DIR;
+  const photosDir =
+    options.photosDir ??
+    process.env.PHOTOS_DIR ??
+    (existsSync(defaultPhotosDir) ? defaultPhotosDir : undefined);
   const photoListPath = options.photoListPath ?? process.env.PHOTO_LIST;
   const publicUrl = options.publicUrl ?? process.env.PUBLIC_URL;
   const adminToken = options.adminToken ?? process.env.ADMIN_TOKEN;
@@ -195,7 +200,43 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
   const captureSecret = randomBytes(32);
   const manager = new VisitManager(checklistPath, persistPath);
-  const ready = manager.init();
+  const ready = manager.init().then(async () => {
+    // Pre-seed the default Mueller House demo visit on first boot so judges immediately see photos, transcript, evidence, and blockers.
+    const defaultVisit = manager.getStateById("mueller-house");
+    if (
+      defaultVisit &&
+      defaultVisit.photos.length === 0 &&
+      !defaultVisit.transcript &&
+      defaultVisit.items.some((i) => i.id === "sample-tile-type")
+    ) {
+      try {
+        if (transcriptPath && existsSync(transcriptPath)) {
+          const rawTranscript = JSON.parse(await readFile(transcriptPath, "utf8")) as unknown;
+          await defaultVisit.setTranscript(validateTranscript(rawTranscript));
+        }
+        const seedPaths = await loadDemoPhotoPaths(photoListPath, photosDir);
+        if (seedPaths.length > 0) {
+          const seedPhotos: StoredPhoto[] = seedPaths.map((p) => ({
+            id: randomUUID(),
+            file: sanitizeFilename(basename(p), `${randomUUID()}.jpg`),
+            path: p,
+          }));
+          await defaultVisit.replacePhotos(seedPhotos);
+        }
+        if (existsSync(defaultSeedAnalysis)) {
+          const seed = JSON.parse(await readFile(defaultSeedAnalysis, "utf8")) as {
+            transcriptCandidates: Candidate[];
+            transcriptFlags: Flag[];
+            photoAnalyses: PhotoAnalysis[];
+            timings: Record<string, number>;
+          };
+          await defaultVisit.setAnalysisResults(seed);
+        }
+      } catch {
+        // Non-fatal: continue with unseeded default visit.
+      }
+    }
+  });
   const activeState = (): VisitState => manager.getActiveState();
   const withActiveMeta = (st: VisitState) => ({
     ...st.toPublicState(),
