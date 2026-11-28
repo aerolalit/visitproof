@@ -206,6 +206,8 @@ export default function App() {
     title: string;
     subtitle?: string;
     mode: "slot" | "visit";
+    itemId?: string;
+    partId?: string | null;
     url?: string;
     qr?: string;
     token?: string;
@@ -213,6 +215,8 @@ export default function App() {
     loading?: boolean;
     copied?: boolean;
   } | null>(null);
+  const [smsPhone, setSmsPhone] = useState("");
+  const [smsSending, setSmsSending] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PublicPhoto | null>(null);
   const [askOpen, setAskOpen] = useState(false);
@@ -1177,20 +1181,49 @@ export default function App() {
   };
 
   const openQrCapture = async (itemId: string, partId: string | null, title: string) => {
-    setQrModal({ title: `Photo: ${title}`, mode: "slot", loading: true });
+    setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, loading: true });
     try {
       const qs = new URLSearchParams({ itemId });
       if (partId) qs.set("partId", partId);
       const res = await fetch(`/api/capture-link?${qs.toString()}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.url) {
-        setQrModal({ title: `Photo: ${title}`, mode: "slot", status: body.error || "Could not create capture link" });
+        setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, status: body.error || "Could not create capture link" });
         return;
       }
       const token = new URL(body.url, location.origin).searchParams.get("token") ?? undefined;
-      setQrModal({ title: `Photo: ${title}`, mode: "slot", url: body.url, qr: body.qr, token });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, url: body.url, qr: body.qr, token });
     } catch {
-      setQrModal({ title: `Photo: ${title}`, mode: "slot", status: "Network error creating capture link" });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, status: "Network error creating capture link" });
+    }
+  };
+
+  const sendHomeownerSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrModal || !smsPhone.trim() || smsSending) return;
+    setSmsSending(true);
+    try {
+      const res = await fetch("/api/capture-sms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: smsPhone.trim(),
+          ...(qrModal.mode === "slot" && qrModal.itemId
+            ? { itemId: qrModal.itemId, partId: qrModal.partId || undefined }
+            : {}),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not send SMS", "warn");
+        return;
+      }
+      setQrModal((m) => (m ? { ...m, status: `ACCEPTED: SMS sent via Vonage to ${body.to}` } : m));
+      showToast(`SMS sent to ${body.to}`, "ok");
+    } catch {
+      showToast("Network error sending SMS", "warn");
+    } finally {
+      setSmsSending(false);
     }
   };
 
@@ -2611,23 +2644,42 @@ export default function App() {
                     )}
                   </div>
                   {qrModal.url && (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={shareQrUrl}
-                        className="flex-1 h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
-                      >
-                        <Share2 className="w-4 h-4" />
-                        <span>Share link</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={copyQrUrl}
-                        className="h-12 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
-                      >
-                        {qrModal.copied ? <Check className="w-4 h-4 text-[#118C53]" /> : <Copy className="w-4 h-4" />}
-                        <span>{qrModal.copied ? "Copied" : "Copy"}</span>
-                      </button>
+                    <div className="space-y-2.5">
+                      <form onSubmit={sendHomeownerSms} className="flex gap-2">
+                        <input
+                          type="tel"
+                          value={smsPhone}
+                          onChange={(e) => setSmsPhone(e.target.value)}
+                          placeholder="Homeowner phone (+49...)"
+                          className="flex-1 h-12 rounded-2xl border border-[#D5D4CC] bg-white px-3.5 text-base sm:text-sm font-medium"
+                        />
+                        <button
+                          type="submit"
+                          disabled={smsSending || !smsPhone.trim()}
+                          className="h-12 px-4 rounded-2xl bg-[#141413] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition disabled:opacity-40 shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{smsSending ? "Sending..." : "Send SMS"}</span>
+                        </button>
+                      </form>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={shareQrUrl}
+                          className="flex-1 h-11 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                        >
+                          <Share2 className="w-4 h-4" />
+                          <span>Share link</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={copyQrUrl}
+                          className="h-11 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                        >
+                          {qrModal.copied ? <Check className="w-4 h-4 text-[#118C53]" /> : <Copy className="w-4 h-4" />}
+                          <span>{qrModal.copied ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

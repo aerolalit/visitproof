@@ -36,6 +36,7 @@ import {
 import { VisitState, type StoredPhoto } from "./state.ts";
 import { VisitManager } from "./visits.ts";
 import { attachVoiceWebSocket } from "./voice-ws.ts";
+import { sendVonageSms } from "./vonage.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -901,6 +902,44 @@ export function createServer(options: ServerOptions = {}): http.Server {
         const qr = await QRCode.toDataURL(captureUrl, { margin: 2, width: 280 });
 
         sendJson(res, 200, { url: captureUrl, qr, mode: "slot", pendingCount: 1 });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/capture-sms") {
+        const body = await readJsonBody<{ to?: string; itemId?: string; partId?: string }>(req, MAX_JSON_BYTES);
+        if (!body.to || typeof body.to !== "string") {
+          throw new HttpError(400, "Phone number is required");
+        }
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const base = publicUrl ? publicUrl.replace(/\/+$/, "") : `${proto}://${host}`;
+        const clientName = manager.getActiveMeta().clientName || "your site visit";
+
+        let captureUrl: string;
+        let smsText: string;
+
+        if (!body.itemId) {
+          const pending = getPendingPhotoSlots(state);
+          const token = signCaptureToken(captureSecret, manager.activeId);
+          captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
+          const countLabel =
+            pending.length <= 1 ? "the missing site photo" : `${pending.length} missing site photos`;
+          smsText = `VisitProof (${clientName}): Please upload ${countLabel} using this guided link: ${captureUrl}`;
+        } else {
+          const item = state.items.find((i) => i.id === body.itemId && i.type === "Image");
+          if (!item) {
+            throw new HttpError(404, "Image checklist item not found");
+          }
+          const partId = body.partId || (item.parts.length === 1 ? item.parts[0].id : "");
+          if (item.parts.length > 0 && !item.parts.some((p) => p.id === partId)) {
+            throw new HttpError(404, "Image slot part not found");
+          }
+          const token = signCaptureToken(captureSecret, manager.activeId, item.id, partId);
+          captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
+          smsText = `VisitProof (${clientName}): Please upload a photo for "${item.title}" here: ${captureUrl}`;
+        }
+
+        const sent = await sendVonageSms(body.to, smsText);
+        sendJson(res, 200, { ok: true, messageId: sent.messageId, to: sent.to, url: captureUrl });
         return;
       }
 
