@@ -224,6 +224,11 @@ export default function App() {
   const [callMode, setCallMode] = useState(false);
   const [callState, setCallState] = useState<"connecting" | "listening" | "thinking" | "speaking">("connecting");
   const [callLiveText, setCallLiveText] = useState("");
+  const [recentVoiceTurns, setRecentVoiceTurns] = useState<{
+    turns: { speaker: string; text: string }[];
+    deltaReady: number;
+  } | null>(null);
+  const prevBlockersCountRef = useRef<number | null>(null);
   const askScrollRef = useRef<HTMLDivElement | null>(null);
   const pcmPlayerRef = useRef<PcmStreamPlayer | null>(null);
   const callSessionRef = useRef<{
@@ -417,6 +422,8 @@ export default function App() {
     setLightboxPhoto(null);
     setAskOpen(false);
     setAskHistory([]);
+    setRecentVoiceTurns(null);
+    prevBlockersCountRef.current = null;
     setSelectedItemId(null);
     setSheetOpen(false);
     setActiveTab("gate");
@@ -876,7 +883,6 @@ export default function App() {
           pcmPlayerRef.current?.enqueueBase64Pcm(msg.audio, msg.sampleRate || 24000);
         } else if (msg.type === "audio_end") {
           setCallState("listening");
-          setCallLiveText("");
         } else if (msg.type === "error") {
           showToast(msg.message || "Live voice error", "warn");
         }
@@ -1049,12 +1055,28 @@ export default function App() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) showToast(body.error || "Voice note failed", "warn");
         else {
-          const turnCount = Array.isArray(body.turns) ? body.turns.length : 1;
-          showToast(`Saved ${turnCount} tagged turn${turnCount === 1 ? "" : "s"} to transcript`, "ok");
+          const turns = Array.isArray(body.turns)
+            ? (body.turns as { speaker: string; text: string }[])
+            : [];
+          const prevReady = metrics.ready;
+          let nextReady = prevReady;
           if (body.state) {
             lastStateJson.current = JSON.stringify(body.state);
             setData(body.state);
+            const fillable = (body.state.items || []).filter(
+              (it: FlatItem) => it.type !== "Title" && it.type !== "Description" && it.type !== "Signature"
+            );
+            const rMap = new Map((body.state.results || []).map((r: ItemResult) => [r.itemId, r]));
+            nextReady = fillable.filter((it: FlatItem) => {
+              const st = (rMap.get(it.id) as ItemResult | undefined)?.status ?? "missing";
+              return st === "filled" || st === "not_applicable";
+            }).length;
           }
+          if (turns.length > 0) {
+            setRecentVoiceTurns({ turns, deltaReady: Math.max(0, nextReady - prevReady) });
+          }
+          const turnCount = turns.length || 1;
+          showToast(`Saved ${turnCount} tagged turn${turnCount === 1 ? "" : "s"} to transcript`, "ok");
           fetchVisits();
         }
       } catch {
@@ -1259,6 +1281,17 @@ export default function App() {
   };
 
   // Filtered Visits (Screen 1A)
+  const visitCounts = useMemo(() => {
+    let blocked = 0;
+    let safe = 0;
+    for (const v of visits) {
+      if (!isVisitStarted(v)) continue;
+      if (v.blockersCount > 0) blocked++;
+      else safe++;
+    }
+    return { blocked, safe };
+  }, [visits]);
+
   const filteredVisits = useMemo(() => {
     return visits.filter((v) => {
       const started = isVisitStarted(v);
@@ -1271,6 +1304,78 @@ export default function App() {
   // Blockers grouped by owner
   const blockers = data?.blockers ?? [];
   const photoBlockerCount = useMemo(() => blockers.filter((b) => b.kind === "photo").length, [blockers]);
+
+  // Celebrate when the final blocker clears (red -> green)
+  useEffect(() => {
+    if (screen !== "visit" || !data) return;
+    const prev = prevBlockersCountRef.current;
+    prevBlockersCountRef.current = blockers.length;
+    if (prev !== null && prev > 0 && blockers.length === 0 && metrics.ready > 0) {
+      showToast("All blockers cleared! Safe to leave.", "ok");
+    }
+  }, [screen, data, blockers.length, metrics.ready, showToast]);
+
+  // On desktop, pre-select the top blocker so the right inspector is immediately useful
+  useEffect(() => {
+    if (screen !== "visit" || activeTab === "proof") return;
+    if (typeof window === "undefined" || window.innerWidth < 1024) return;
+    if (!selectedItemId && blockers.length > 0 && blockers[0].itemId) {
+      const id = blockers[0].itemId;
+      const res = maps.resultById.get(id);
+      setSelectedItemId(id);
+      setEditPartIds(res?.partIds ?? []);
+      setEditText(res?.text ?? "");
+    }
+  }, [screen, activeTab, selectedItemId, blockers, maps]);
+
+  const copyHandoffSummary = async () => {
+    if (!data) return;
+    const lines: string[] = [
+      `VisitProof Handoff: ${data.activeVisit?.clientName || "Site Visit"}`,
+      `Status: ${blockers.length === 0 ? "SAFE TO LEAVE" : `${blockers.length} blocker(s) left`} (${metrics.ready}/${metrics.total} ready, ${metrics.pct}%)`,
+      `Evidence: ${data.photos.length} photo(s), ${data.segments.length} transcript turn(s), ${data.flags.length} flag(s)`,
+      "",
+      "Checklist Answers:",
+    ];
+    for (const it of data.items) {
+      if (it.type === "Title" || it.type === "Description" || it.type === "Signature") continue;
+      const r = maps.resultById.get(it.id);
+      lines.push(`- ${it.title}: ${summarizeValue(it, r)}`);
+    }
+    if (data.flags.length > 0) {
+      lines.push("", "Risk Flags:");
+      for (const f of data.flags) lines.push(`- [${f.level.toUpperCase()}] ${f.text}`);
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      showToast("Handoff summary copied", "ok");
+    } catch {
+      showToast("Could not copy summary", "warn");
+    }
+  };
+
+  const exportVisitJson = () => {
+    if (!data) return;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      client: data.activeVisit,
+      readiness: { ready: metrics.ready, total: metrics.total, pct: metrics.pct, safeToLeave: blockers.length === 0 },
+      results: data.results,
+      flags: data.flags,
+      blockers: data.blockers,
+      photos: data.photos,
+      transcript: data.segments,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = (data.activeVisit?.clientName || "site-visit").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    a.href = url;
+    a.download = `visitproof-${slug}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Exported visit JSON", "ok");
+  };
   const ownerGroups = useMemo(() => {
     const counts = new Map<string, number>();
     const order = ["Consultant on site", "Ask the homeowner", "Electrician"];
@@ -1360,20 +1465,26 @@ export default function App() {
                 </button>
               </div>
             )}
-            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-              {(["ALL", "BLOCKED", "SAFE"] as const).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setVisitsFilter(key)}
-                  className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                    visitsFilter === key ? "bg-[#141413] text-white border-[#141413]" : "bg-white text-[#5C5C57] border-[#E4E4DF]"
-                  }`}
-                >
-                  {key === "ALL" ? `All (${visits.length})` : key === "BLOCKED" ? "Blocked" : "Safe"}
-                </button>
-              ))}
-            </div>
+            {visits.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                {(["ALL", "BLOCKED", "SAFE"] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setVisitsFilter(key)}
+                    className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                      visitsFilter === key ? "bg-[#141413] text-white border-[#141413]" : "bg-white text-[#5C5C57] border-[#E4E4DF]"
+                    }`}
+                  >
+                    {key === "ALL"
+                      ? `All (${visits.length})`
+                      : key === "BLOCKED"
+                        ? `Blocked (${visitCounts.blocked})`
+                        : `Safe (${visitCounts.safe})`}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="space-y-3">
               {filteredVisits.length === 0 ? (
@@ -1427,8 +1538,8 @@ export default function App() {
 
             <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D5D4CC] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-bold">Testing or judging VisitProof?</div>
-                <div className="text-xs text-[#6E6D66]">Run the built-in solar &amp; heat-pump sample visit in one tap.</div>
+                <div className="text-sm font-bold">Want to watch the live AI pipeline?</div>
+                <div className="text-xs text-[#6E6D66]">Tap Mueller House above to inspect immediately, or re-run Gemini live on the sample visit (~15s).</div>
               </div>
               <button
                 type="button"
@@ -1466,7 +1577,8 @@ export default function App() {
                 type="button"
                 aria-label="Back to visits"
                 onClick={() => {
-                  void cleanupRecorder();
+                  stopCallMode();
+                  void cleanupRecorder(true);
                   void stopAskRecorder();
                   stopSpeaking();
                   setSheetOpen(false);
@@ -1485,43 +1597,33 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSourcesOpen("photos")}
-                aria-label="View visit sources"
-                title="Visit sources"
-                className="relative w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition"
-              >
-                <Images className="w-5 h-5" />
-                {((data?.photos.length ?? 0) + (data?.segments.length ?? 0)) > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#141413] text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
-                    {(data?.photos.length ?? 0) + (data?.segments.length ?? 0)}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAskOpen(true)}
-                aria-label="Ask VisitProof voice copilot"
-                className="h-11 px-3 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
-              >
-                <AudioLines className="w-4 h-4" />
-                <span>Ask</span>
-              </button>
-              <button
-                type="button"
-                onClick={speakBlockers}
-                aria-label={speaking ? "Stop voice briefing" : "Speak blockers aloud"}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
-                  speaking
-                    ? "bg-[#141413] text-white border-[#141413] ring-4 ring-[#141413]/15"
-                    : "bg-[#F6F6F4] text-[#141413] border-[#E4E4DF]"
-                }`}
-              >
-                {speaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-5 h-5" />}
-              </button>
-            </div>
+            {activeTab !== "proof" && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen("photos")}
+                  aria-label="View visit sources"
+                  title="Visit sources"
+                  className="relative w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition"
+                >
+                  <Images className="w-5 h-5" />
+                  {((data?.photos.length ?? 0) + (data?.segments.length ?? 0)) > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#141413] text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                      {(data?.photos.length ?? 0) + (data?.segments.length ?? 0)}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAskOpen(true)}
+                  aria-label="Ask VisitProof voice copilot"
+                  className="h-11 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                >
+                  <AudioLines className="w-4 h-4" />
+                  <span>Ask</span>
+                </button>
+              </div>
+            )}
           </header>
 
           {(analyzing || data?.running) && (
@@ -1571,30 +1673,222 @@ export default function App() {
                         : "bg-gradient-to-br from-[#16B368] to-[#118C53]"
                     }`}>
                       <div className="flex items-center justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-[10px] font-extrabold uppercase tracking-widest opacity-85">Can I leave?</div>
-                          <h2 className="text-lg font-extrabold leading-tight">
+                          <h2 className="text-lg font-extrabold leading-tight truncate">
                             {blockers.length > 0 ? `Not yet: ${blockers.length} blocker${blockers.length === 1 ? "" : "s"}` : "Safe to leave"}
                           </h2>
                         </div>
-                        <span className="px-2.5 py-1 rounded-full bg-white/20 text-xs font-extrabold tabular-nums">{metrics.pct}%</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={speakBlockers}
+                            aria-label={speaking ? "Stop voice briefing" : "Read blockers aloud"}
+                            className="h-8 px-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11px] font-extrabold flex items-center gap-1 active:scale-95 transition"
+                          >
+                            {speaking ? <Square className="w-3 h-3" /> : <Volume2 className="w-3.5 h-3.5" />}
+                            <span>{speaking ? "Stop" : "Read aloud"}</span>
+                          </button>
+                          <span className="px-2.5 py-1 rounded-full bg-white/20 text-xs font-extrabold tabular-nums">{metrics.pct}%</span>
+                        </div>
                       </div>
                       <div className="h-1.5 rounded-full bg-white/25 mt-2 overflow-hidden">
                         <div className="h-full bg-white rounded-full transition-all duration-300" style={{ width: `${metrics.pct}%` }} />
                       </div>
                       <div className="flex justify-between items-center text-[11px] font-semibold opacity-95 mt-1.5 tabular-nums">
                         <span>{metrics.ready} of {metrics.total} ready</span>
-                        <button
-                          type="button"
-                          onClick={() => setSourcesOpen("photos")}
-                          className="underline decoration-white/60 underline-offset-2 font-bold"
-                        >
-                          {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} notes (View)
-                        </button>
+                        <span>
+                          {blockers.length > 0
+                            ? `${photoBlockerCount} photo · ${Math.max(0, blockers.length - photoBlockerCount)} answer`
+                            : "All checks passed"}
+                        </span>
                       </div>
                     </section>
 
-                    {/* Added Sources Card (Photos + Transcript & Voice Notes right inline) */}
+                    {/* Just Recorded Diarized Turns Banner */}
+                    {recentVoiceTurns && recentVoiceTurns.turns.length > 0 && (
+                      <section className="rounded-2xl bg-white border border-[#B6EBD0] p-3.5 shadow-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-extrabold text-[#118C53]">Just Recorded</span>
+                            {recentVoiceTurns.deltaReady > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-[#E9F9F0] text-[#118C53] text-[10px] font-extrabold">
+                                +{recentVoiceTurns.deltaReady} checklist item{recentVoiceTurns.deltaReady === 1 ? "" : "s"} filled
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSourcesOpen("transcript")}
+                              className="text-[11px] font-bold text-[#141413] underline"
+                            >
+                              View all
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRecentVoiceTurns(null)}
+                              aria-label="Dismiss recorded turns"
+                              className="w-6 h-6 rounded-full bg-[#F6F6F4] flex items-center justify-center"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          {recentVoiceTurns.turns.slice(0, 3).map((t, idx) => {
+                            const isHomeowner = /homeowner|customer|client/i.test(t.speaker);
+                            return (
+                              <div key={idx} className="text-xs text-[#141413] flex items-start gap-2">
+                                <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase shrink-0 border ${
+                                  isHomeowner
+                                    ? "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                                    : "bg-[#141413] text-white border-[#141413]"
+                                }`}>
+                                  {t.speaker}
+                                </span>
+                                <span className="leading-snug">{t.text}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Blockers (Hero Section — Always Above the Fold on 390px) */}
+                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-[15px] font-extrabold">Blockers</h3>
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
+                        </div>
+                        {photoBlockerCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={openHomeownerLink}
+                            className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Homeowner Link ({photoBlockerCount})</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {blockers.length === 0 ? (
+                        <div className="py-5 text-center space-y-3">
+                          <div className="flex flex-col items-center gap-1.5">
+                            <CheckCircle2 className="w-9 h-9 text-[#16B368]" />
+                            <div className="text-sm font-extrabold text-[#141413]">
+                              {metrics.ready > 0 ? "Ready for Reonic Handoff" : "No blockers remaining"}
+                            </div>
+                            <div className="text-xs text-[#6E6D66]">
+                              Every required checklist item and photo is verified. You are clear to leave.
+                            </div>
+                          </div>
+                          {metrics.ready > 0 && (
+                            <div className="flex flex-wrap gap-2 justify-center pt-1">
+                              <button
+                                type="button"
+                                onClick={copyHandoffSummary}
+                                className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy Handoff Summary</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={exportVisitJson}
+                                className="h-10 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Export JSON</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                            <button
+                              type="button"
+                              onClick={() => setOwnerFilter("ALL")}
+                              className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                                ownerGroups.activeOwner === "ALL" ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
+                              }`}
+                            >
+                              All ({blockers.length})
+                            </button>
+                            {ownerGroups.owners.map((owner) => (
+                              <button
+                                key={owner}
+                                type="button"
+                                onClick={() => setOwnerFilter(owner)}
+                                className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                                  ownerGroups.activeOwner === owner ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
+                                }`}
+                              >
+                                {owner} ({ownerGroups.counts.get(owner)})
+                              </button>
+                            ))}
+                          </div>
+
+                          {[...ownerGroups.grouped.entries()].map(([owner, list]) => (
+                            <div key={owner} className="space-y-2.5">
+                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">{owner} ({list.length})</div>
+                              {list.map((b, idx) => {
+                                const item = maps.itemById.get(b.itemId);
+                                const isPhoto = b.kind === "photo" || item?.type === "Image";
+                                return (
+                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-[#EBE8E3] border-l-4 border-l-[#ED543C] shadow-xs space-y-2.5">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="text-sm font-extrabold leading-snug">{b.title}</div>
+                                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
+                                        b.kind === "conflict" ? "bg-[#FFF6E5] text-[#B86E00] border-[#FAD99E]" : "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                                      }`}>
+                                        {b.kind}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-[#6E6D66]">{b.reason}</div>
+                                    <div className="flex gap-2">
+                                      {isPhoto && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openQrCapture(b.itemId, b.partId, b.title)}
+                                          className="flex-1 h-11 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                                        >
+                                          <Camera className="w-4 h-4" />
+                                          <span>Take photo</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => openDetail(b.itemId)}
+                                        className={`h-11 px-4 rounded-xl text-xs font-bold active:scale-95 transition ${
+                                          isPhoto ? "bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413]" : "flex-1 bg-[#141413] text-white"
+                                        }`}
+                                      >
+                                        {isPhoto ? "Details" : "Answer"}
+                                      </button>
+                                      {b.itemId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => { setNaModal({ itemId: b.itemId, title: b.title }); setNaReason(""); }}
+                                          className="h-11 px-3.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold active:scale-95 transition"
+                                        >
+                                          N/A
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </section>
+
+                    {/* Added Sources Card (Compact, Below Blockers so Blockers stay above the fold) */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-3.5 shadow-xs space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -1669,112 +1963,6 @@ export default function App() {
                               </div>
                             </button>
                           )}
-                        </>
-                      )}
-                    </section>
-
-                    {/* Blockers */}
-                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-[15px] font-extrabold">Blockers</h3>
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
-                        </div>
-                        {photoBlockerCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={openHomeownerLink}
-                            className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
-                          >
-                            <Link2 className="w-3.5 h-3.5" />
-                            <span>Homeowner Link ({photoBlockerCount})</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {blockers.length === 0 ? (
-                        <div className="py-6 text-center text-sm text-[#6E6D66] flex flex-col items-center gap-2">
-                          <CheckCircle2 className="w-8 h-8 text-[#1E7F4E]" />
-                          <span>No blockers remaining. You are clear to leave.</span>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                            <button
-                              type="button"
-                              onClick={() => setOwnerFilter("ALL")}
-                              className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                                ownerGroups.activeOwner === "ALL" ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
-                              }`}
-                            >
-                              All ({blockers.length})
-                            </button>
-                            {ownerGroups.owners.map((owner) => (
-                              <button
-                                key={owner}
-                                type="button"
-                                onClick={() => setOwnerFilter(owner)}
-                                className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                                  ownerGroups.activeOwner === owner ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
-                                }`}
-                              >
-                                {owner} ({ownerGroups.counts.get(owner)})
-                              </button>
-                            ))}
-                          </div>
-
-                          {[...ownerGroups.grouped.entries()].map(([owner, list]) => (
-                            <div key={owner} className="space-y-2.5">
-                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">{owner} ({list.length})</div>
-                              {list.map((b, idx) => {
-                                const item = maps.itemById.get(b.itemId);
-                                const isPhoto = b.kind === "photo" || item?.type === "Image";
-                                return (
-                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-[#EBE8E3] border-l-4 border-l-[#ED543C] shadow-xs space-y-2.5">
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="text-sm font-extrabold leading-snug">{b.title}</div>
-                                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
-                                        b.kind === "conflict" ? "bg-[#FFF6E5] text-[#B86E00] border-[#FAD99E]" : "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
-                                      }`}>
-                                        {b.kind}
-                                      </span>
-                                    </div>
-                                    <div className="text-xs text-[#6E6D66]">{b.reason}</div>
-                                    <div className="flex gap-2">
-                                      {isPhoto && (
-                                        <button
-                                          type="button"
-                                          onClick={() => openQrCapture(b.itemId, b.partId, b.title)}
-                                          className="flex-1 h-11 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
-                                        >
-                                          <Camera className="w-4 h-4" />
-                                          <span>Take photo</span>
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => openDetail(b.itemId)}
-                                        className={`h-11 px-4 rounded-xl text-xs font-bold active:scale-95 transition ${
-                                          isPhoto ? "bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413]" : "flex-1 bg-[#141413] text-white"
-                                        }`}
-                                      >
-                                        Answer
-                                      </button>
-                                      {b.itemId && (
-                                        <button
-                                          type="button"
-                                          onClick={() => { setNaModal({ itemId: b.itemId, title: b.title }); setNaReason(""); }}
-                                          className="h-11 px-3.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold active:scale-95 transition"
-                                        >
-                                          N/A
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ))}
                         </>
                       )}
                     </section>
@@ -2021,6 +2209,9 @@ export default function App() {
                                   <div key={part.id || "main"} className="p-3 rounded-xl border border-[#E4E4DF] flex items-center justify-between gap-2">
                                     <div className="min-w-0 space-y-0.5">
                                       <div className="text-xs font-bold leading-snug">{part.text}</div>
+                                      {"description" in part && part.description && (
+                                        <div className="text-[11px] text-[#6E6D66] leading-snug">{part.description}</div>
+                                      )}
                                       <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
                                         hasImg
                                           ? "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]"
@@ -2163,47 +2354,50 @@ export default function App() {
                 </div>
               </div>
             )}
-            <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={openMultiCamera}
-                className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition"
-                title="Multi-shot site camera"
-                aria-label="Multi-shot site camera"
-              >
-                <Camera className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                disabled={transcribing}
-                onClick={toggleVoiceNote}
-                title="Record conversation"
-                aria-label={recording ? "Stop and apply voice note" : "Record voice note"}
-                className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50 ${
-                  recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
-                }`}
-              >
-                {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setUploadOpen(true)}
-                title="Import files"
-                className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
-              >
-                <Paperclip className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                disabled={analyzing}
-                aria-label="Analyze visit"
-                onClick={() => runAnalyze(false)}
-                className="flex-1 h-[50px] rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
-              >
-                <ShieldCheck className="w-5 h-5" />
-                <span>{analyzing ? "Checking..." : "Check Visit"}</span>
-              </button>
-            </div>
+            {activeTab !== "proof" && (
+              <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openMultiCamera}
+                  className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition"
+                  title="Multi-shot site camera"
+                  aria-label="Multi-shot site camera"
+                >
+                  <Camera className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={transcribing}
+                  onClick={toggleVoiceNote}
+                  title="Record conversation"
+                  aria-label={recording ? "Stop and apply voice note" : "Record voice note"}
+                  className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50 ${
+                    recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
+                  }`}
+                >
+                  {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(true)}
+                  title="Import files"
+                  aria-label="Import visit files"
+                  className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
+                >
+                  <Paperclip className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  aria-label="Analyze visit"
+                  onClick={() => runAnalyze(false)}
+                  className="flex-1 h-[50px] rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-5 h-5" />
+                  <span>{analyzing ? "Checking..." : "Check Visit"}</span>
+                </button>
+              </div>
+            )}
 
             <nav className="lg:hidden grid grid-cols-4 gap-1 px-2 py-1.5 border-t border-[#EFEFEA]">
               {([
@@ -2322,11 +2516,36 @@ export default function App() {
             </div>
 
             {qrModal.mode === "slot" && (
-              <label className="relative overflow-hidden w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition shadow-md">
-                <Camera className="w-5 h-5" />
-                <span>Open camera &amp; verify</span>
-                <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
-              </label>
+              <div className="space-y-2">
+                <label className="relative overflow-hidden w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition shadow-md">
+                  <Camera className="w-5 h-5" />
+                  <span>Open camera &amp; verify</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                    onChange={(e) => {
+                      const input = e.currentTarget;
+                      const file = input.files?.[0];
+                      if (file) void handleQrFile(file).finally(() => { input.value = ""; });
+                    }}
+                  />
+                </label>
+                <label className="relative overflow-hidden w-full h-11 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-bold text-xs flex items-center justify-center cursor-pointer active:scale-[0.98] transition">
+                  <span>Choose from gallery</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                    onChange={(e) => {
+                      const input = e.currentTarget;
+                      const file = input.files?.[0];
+                      if (file) void handleQrFile(file).finally(() => { input.value = ""; });
+                    }}
+                  />
+                </label>
+              </div>
             )}
 
             {qrModal.status && (
@@ -2642,18 +2861,16 @@ export default function App() {
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={callMode ? stopCallMode : startCallMode}
-                    className={`h-9 px-3 rounded-xl text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition ${
-                      callMode
-                        ? "bg-[#ED543C] text-white"
-                        : "bg-[#16B368] text-white"
-                    }`}
-                  >
-                    {callMode ? <PhoneOff className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
-                    <span>{callMode ? "End Call" : "Call Mode"}</span>
-                  </button>
+                  {callMode && (
+                    <button
+                      type="button"
+                      onClick={stopCallMode}
+                      className="h-9 px-3 rounded-xl text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition bg-[#ED543C] text-white"
+                    >
+                      <PhoneOff className="w-3.5 h-3.5" />
+                      <span>End Call</span>
+                    </button>
+                  )}
                   <button type="button" onClick={closeAskSheet} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
                     <X className="w-4 h-4" />
                   </button>

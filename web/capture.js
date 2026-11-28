@@ -79,11 +79,15 @@ function renderCurrentStep() {
   dom.skipBtn.classList.toggle("hidden", pendingSlots.length <= 1);
 }
 
-function showResult(accepted, reason) {
+function showResult(accepted, reason, acceptedLabel) {
   dom.statusMsg.classList.add("hidden");
   dom.resultBox.classList.remove("hidden", "accepted", "refused");
   dom.resultBox.classList.add(accepted ? "accepted" : "refused");
-  dom.resultHeading.textContent = accepted ? "Photo accepted" : "Please retake";
+  dom.resultHeading.textContent = accepted
+    ? acceptedLabel
+      ? `Accepted: ${acceptedLabel}`
+      : "Photo accepted"
+    : "Please retake";
   dom.resultReason.textContent =
     reason ||
     (accepted
@@ -211,6 +215,7 @@ async function handleSelectedFile(file, inputEl) {
     const reason = data.reason || data.error || data.message || "";
 
     if (accepted) {
+      const acceptedLabel = slot.partTitle || slot.itemTitle || "";
       completedCount++;
       if (Array.isArray(data.pendingSlots)) {
         pendingSlots = data.pendingSlots;
@@ -222,7 +227,8 @@ async function handleSelectedFile(file, inputEl) {
         dom.previewWrap.classList.add("hidden");
       }
       renderCurrentStep();
-      showResult(true, reason);
+      showResult(true, reason, acceptedLabel);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       showResult(false, reason);
     }
