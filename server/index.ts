@@ -621,6 +621,12 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "GET" && url.pathname === "/favicon.ico") {
+        res.writeHead(204, SECURITY_HEADERS);
+        res.end();
+        return;
+      }
+
       if (method === "GET" && Object.prototype.hasOwnProperty.call(STATIC_FILES, url.pathname)) {
         const entry = STATIC_FILES[url.pathname];
         const filePath = join(webDir, entry.file);
