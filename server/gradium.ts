@@ -19,6 +19,31 @@ const VOICE_ANSWER_SCHEMA: Record<string, unknown> = {
   },
 };
 
+const DIARIZE_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  required: ["turns"],
+  properties: {
+    turns: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        required: ["speaker", "text", "offsetSeconds"],
+        properties: {
+          speaker: { type: "STRING", enum: ["Consultant", "Homeowner"] },
+          text: { type: "STRING" },
+          offsetSeconds: { type: "NUMBER" },
+        },
+      },
+    },
+  },
+};
+
+export type DiarizedTurn = {
+  speaker: "Consultant" | "Homeowner";
+  text: string;
+  offsetSeconds: number;
+};
+
 const DEFAULT_BASE_URL = "https://api.gradium.ai/api";
 const DEFAULT_VOICE_ID = "Bla6SbVMczYnOhfK";
 const MAX_TTS_CHARS = 1400;
@@ -193,6 +218,70 @@ export async function answerVisitQuestion(
     return buildBlockerSpeechText(ctx.blockers);
   }
   return answer.length > MAX_TTS_CHARS ? `${answer.slice(0, MAX_TTS_CHARS - 3)}...` : answer;
+}
+
+export async function diarizeAudioToTurns(
+  audioBytes: Buffer,
+  mimeType: "audio/wav" | "audio/ogg" | "audio/opus" = "audio/wav",
+  gradiumHintText?: string
+): Promise<DiarizedTurn[]> {
+  if (audioBytes.length < 44 && !gradiumHintText?.trim()) {
+    throw new HttpError(400, "Audio clip is empty or too short");
+  }
+
+  if (process.env.GEMINI_API_KEY && audioBytes.length >= 44) {
+    try {
+      const promptLines = [
+        "You are transcribing and diarizing a live audio recording from a residential solar and heat pump site visit.",
+        "Listen carefully to the distinct human voices AND conversational roles to split the audio into chronological turns.",
+        "Allowed speaker labels ONLY: 'Consultant' or 'Homeowner'.",
+        "- 'Consultant': the technical advisor/installer asking checklist questions, taking measurements, inspecting the boiler, roof, or meter cabinet, or dictating field notes.",
+        "- 'Homeowner': the resident answering questions about their home, existing heating system, ownership, bills, or preferences.",
+        "Rules:",
+        "- Keep every turn verbatim and concise. Do not invent words that were not spoken.",
+        "- If only one person is speaking (for example a solo voice note), label them based on role (default 'Consultant').",
+        "- Set offsetSeconds to the approximate start second of each turn within this clip (starting at 0).",
+        "- If no intelligible speech is present, return an empty turns array.",
+      ];
+      if (gradiumHintText?.trim()) {
+        promptLines.push(`Live STT reference transcript (use as a helpful hint, but trust the audio): "${gradiumHintText.trim()}"`);
+      }
+
+      const res = await generateJson<{ turns: DiarizedTurn[] }>({
+        thinking: "low",
+        timeoutMs: 30_000,
+        parts: [
+          { text: promptLines.join("\n") },
+          { inline_data: { mime_type: mimeType, data: audioBytes.toString("base64") } },
+        ],
+        schema: DIARIZE_SCHEMA,
+      });
+
+      const cleaned = (res.data?.turns ?? [])
+        .filter((t) => t && typeof t.text === "string" && t.text.trim().length > 0)
+        .map((t, idx) => ({
+          speaker: (t.speaker === "Homeowner" ? "Homeowner" : "Consultant") as "Consultant" | "Homeowner",
+          text: t.text.replace(/\s+/g, " ").trim(),
+          offsetSeconds:
+            typeof t.offsetSeconds === "number" && Number.isFinite(t.offsetSeconds) && t.offsetSeconds >= 0
+              ? Math.round(t.offsetSeconds)
+              : idx * 4,
+        }));
+
+      if (cleaned.length > 0) {
+        return cleaned;
+      }
+    } catch {
+      // Fall back to Gradium ASR below if Gemini audio fails.
+    }
+  }
+
+  const fallbackText =
+    gradiumHintText?.trim() || (audioBytes.length >= 44 ? await transcribeAudioWav(audioBytes, mimeType, "en") : "");
+  if (!fallbackText) {
+    return [];
+  }
+  return [{ speaker: "Consultant", text: fallbackText, offsetSeconds: 0 }];
 }
 
 export function parseGradiumAsrNdjson(ndjson: string): string {

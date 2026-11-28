@@ -164,15 +164,25 @@ export class VisitState {
   }
 
   async appendVoiceNote(text: string): Promise<Transcript> {
+    return this.appendVoiceTurns([{ speaker: "Consultant", text, offsetSeconds: 0 }]);
+  }
+
+  async appendVoiceTurns(
+    turns: { speaker: string; text: string; offsetSeconds?: number }[]
+  ): Promise<Transcript> {
     const existing = this.transcript ?? { meetingName: "Site visit", segments: [] };
-    const lastTime =
-      existing.segments.length > 0 ? existing.segments[existing.segments.length - 1].timeSeconds : 0;
+    const baseTime =
+      existing.segments.length > 0 ? Math.round(existing.segments[existing.segments.length - 1].timeSeconds) + 5 : 0;
+    const added = turns
+      .filter((t) => t.text.trim().length > 0)
+      .map((t, idx) => ({
+        timeSeconds: baseTime + (typeof t.offsetSeconds === "number" && t.offsetSeconds >= 0 ? Math.round(t.offsetSeconds) : idx * 4),
+        speaker: t.speaker.trim() || "Consultant",
+        text: t.text.trim(),
+      }));
     const next: Transcript = {
       meetingName: existing.meetingName,
-      segments: [
-        ...existing.segments,
-        { timeSeconds: Math.round(lastTime) + 5, speaker: "Consultant (voice note)", text },
-      ],
+      segments: [...existing.segments, ...added],
     };
     this.transcript = next;
     await this.persist();

@@ -10,6 +10,7 @@ import type { Candidate, Flag, PhotoAnalysis, Transcript } from "../shared/types
 import { generateJson } from "./gemini.ts";
 import {
   answerVisitQuestion,
+  diarizeAudioToTurns,
   summarizeBlockersForSpeech,
   synthesizeSpeechWav,
   transcribeAudioWav,
@@ -694,11 +695,21 @@ export function createServer(options: ServerOptions = {}): http.Server {
         const rawCt = (req.headers["content-type"] ?? "audio/wav").split(";")[0].trim().toLowerCase();
         const ct: "audio/wav" | "audio/ogg" | "audio/opus" =
           rawCt === "audio/ogg" ? "audio/ogg" : rawCt === "audio/opus" ? "audio/opus" : "audio/wav";
-        const noteText = await transcribeAudioWav(buf, ct, "en");
-        if (!noteText) {
+        const rawHint = req.headers["x-live-transcript"];
+        const hintText = Array.isArray(rawHint) ? rawHint[0] : rawHint;
+        let decodedHint = "";
+        if (hintText) {
+          try {
+            decodedHint = decodeURIComponent(hintText);
+          } catch {
+            decodedHint = hintText;
+          }
+        }
+        const turns = await diarizeAudioToTurns(buf, ct, decodedHint);
+        if (turns.length === 0) {
           throw new HttpError(400, "No speech detected in voice note");
         }
-        const updatedTranscript = await state.appendVoiceNote(noteText);
+        const updatedTranscript = await state.appendVoiceTurns(turns);
         const tStart = performance.now();
         const tOut = await analyzeTranscript(state.items, updatedTranscript);
         await state.setAnalysisResults({
@@ -707,7 +718,8 @@ export function createServer(options: ServerOptions = {}): http.Server {
           photoAnalyses: state.photoAnalyses,
           timings: { ...state.timings, voiceNote: secondsSince(tStart) },
         });
-        sendJson(res, 200, { ok: true, text: noteText, state: withActiveMeta(state) });
+        const combinedText = turns.map((t) => `${t.speaker}: ${t.text}`).join(" ");
+        sendJson(res, 200, { ok: true, text: combinedText, turns, state: withActiveMeta(state) });
         return;
       }
 

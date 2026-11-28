@@ -1030,84 +1030,27 @@ export default function App() {
   const toggleVoiceNote = async () => {
     if (transcribing) return;
     if (recorderRef.current) {
-      const recorded = await cleanupRecorder(false);
-      if (!recorded) {
+      const hintSnapshot = liveTranscript.trim().slice(0, 1500);
+      const recorded = await cleanupRecorder(true);
+      if (!recorded || (recorded.chunks.length === 0 && !hintSnapshot)) {
         setLiveTranscript("");
         return;
       }
       setTranscribing(true);
-
-      // Fast path: if Gradium streaming WS is open, let server save the already-transcribed text immediately!
-      if (recorded.ws && recorded.ws.readyState === WebSocket.OPEN) {
-        const ws = recorded.ws;
-        let resolved = false;
-        const done = new Promise<boolean>((resolve) => {
-          const timer = window.setTimeout(() => {
-            if (!resolved) {
-              resolved = true;
-              try { ws.close(); } catch { /* ignore */ }
-              resolve(false);
-            }
-          }, 15_000);
-          ws.onmessage = (ev) => {
-            try {
-              const msg = JSON.parse(String(ev.data)) as { type?: string; text?: string; state?: PublicState; message?: string };
-              if (msg.type === "transcript" && msg.text) {
-                setLiveTranscript(msg.text);
-              } else if (msg.type === "saved") {
-                window.clearTimeout(timer);
-                resolved = true;
-                if (msg.state) {
-                  lastStateJson.current = JSON.stringify(msg.state);
-                  setData(msg.state);
-                }
-                fetchVisits();
-                showToast(`Saved note: "${String(msg.text || "").slice(0, 60)}"`, "ok");
-                resolve(true);
-              } else if (msg.type === "error") {
-                window.clearTimeout(timer);
-                resolved = true;
-                showToast(msg.message || "Voice note failed", "warn");
-                resolve(true);
-              }
-            } catch { /* ignore */ }
-          };
-          ws.onclose = () => {
-            if (!resolved) {
-              window.clearTimeout(timer);
-              resolved = true;
-              resolve(false);
-            }
-          };
-        });
-        try {
-          ws.send(JSON.stringify({ type: "stop" }));
-        } catch { /* ignore */ }
-        const handled = await done;
-        if (handled) {
-          setTranscribing(false);
-          setLiveTranscript("");
-          return;
-        }
-      }
-
-      // Fallback path: send full WAV to REST /api/voice/note if WS closed early.
-      if (recorded.chunks.length === 0) {
-        setTranscribing(false);
-        setLiveTranscript("");
-        return;
-      }
       try {
         const wav = encodeWav16k(recorded.chunks, recorded.sampleRate);
+        const headers: Record<string, string> = { "Content-Type": "audio/wav" };
+        if (hintSnapshot) headers["x-live-transcript"] = encodeURIComponent(hintSnapshot);
         const res = await fetch("/api/voice/note", {
           method: "POST",
-          headers: { "Content-Type": "audio/wav" },
+          headers,
           body: wav,
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) showToast(body.error || "Voice note failed", "warn");
         else {
-          showToast(`Saved note: "${String(body.text || "").slice(0, 60)}"`, "ok");
+          const turnCount = Array.isArray(body.turns) ? body.turns.length : 1;
+          showToast(`Saved ${turnCount} tagged turn${turnCount === 1 ? "" : "s"} to transcript`, "ok");
           if (body.state) {
             lastStateJson.current = JSON.stringify(body.state);
             setData(body.state);
@@ -2657,14 +2600,24 @@ export default function App() {
                 <div className="py-10 text-center text-sm text-[#6E6D66]">No transcript or voice notes yet. Tap the Mic button to record.</div>
               ) : (
                 <div className="space-y-2">
-                  {data!.segments.map((seg, i) => (
-                    <div key={i} className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs space-y-1">
-                      <div className="font-extrabold text-[#141413] tabular-nums">
-                        {formatTime(seg.timeSeconds)} · {seg.speaker}
+                  {data!.segments.map((seg, i) => {
+                    const isHomeowner = /homeowner|customer|client/i.test(seg.speaker);
+                    return (
+                      <div key={i} className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                            isHomeowner
+                              ? "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                              : "bg-[#141413] text-white border-[#141413]"
+                          }`}>
+                            {seg.speaker}
+                          </span>
+                          <span className="text-[11px] font-bold text-[#6E6D66] tabular-nums">{formatTime(seg.timeSeconds)}</span>
+                        </div>
+                        <div className="text-[#141413] leading-relaxed">{seg.text}</div>
                       </div>
-                      <div className="text-[#5C5C57]">{seg.text}</div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

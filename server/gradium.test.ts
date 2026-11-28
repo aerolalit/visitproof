@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { answerVisitQuestion, buildBlockerSpeechText, parseGradiumAsrNdjson } from "./gradium.ts";
+import { answerVisitQuestion, buildBlockerSpeechText, diarizeAudioToTurns, parseGradiumAsrNdjson } from "./gradium.ts";
 
 describe("gradium", () => {
   it("builds concise spoken summary for zero or multiple blockers", () => {
@@ -53,6 +53,17 @@ describe("gradium", () => {
         results: [],
       });
       assert.match(answer, /Safe to leave/);
+    } finally {
+      if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
+    }
+  });
+
+  it("falls back to hint text when diarizing without GEMINI_API_KEY", async () => {
+    const prev = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const turns = await diarizeAudioToTurns(Buffer.alloc(0), "audio/wav", "We checked the meter cabinet.");
+      assert.deepEqual(turns, [{ speaker: "Consultant", text: "We checked the meter cabinet.", offsetSeconds: 0 }]);
     } finally {
       if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
     }
