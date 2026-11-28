@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import type { Candidate, Flag, PhotoAnalysis, Transcript } from "../shared/types.ts";
 import { generateJson } from "./gemini.ts";
-import { summarizeBlockersForSpeech, synthesizeSpeechWav, transcribeAudioWav } from "./gradium.ts";
+import {
+  answerVisitQuestion,
+  summarizeBlockersForSpeech,
+  synthesizeSpeechWav,
+  transcribeAudioWav,
+} from "./gradium.ts";
 import { analyzePhotos } from "./photos.ts";
 import { analyzeTranscript } from "./transcript.ts";
 import {
@@ -589,6 +594,42 @@ export function createServer(options: ServerOptions = {}): http.Server {
           "Cache-Control": "no-store",
         });
         res.end(wav);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/voice/ask") {
+        const rawCt = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+        let question = "";
+        if (rawCt === "application/json") {
+          const body = await readJsonBody<{ question?: string }>(req, MAX_JSON_BYTES);
+          question = typeof body.question === "string" ? body.question.trim() : "";
+        } else {
+          const buf = await readBody(req, MAX_UPLOAD_BYTES);
+          const ct: "audio/wav" | "audio/ogg" | "audio/opus" =
+            rawCt === "audio/ogg" ? "audio/ogg" : rawCt === "audio/opus" ? "audio/opus" : "audio/wav";
+          question = await transcribeAudioWav(buf, ct, "en");
+        }
+        if (!question) {
+          throw new HttpError(400, "No question detected. Please speak or type your question.");
+        }
+
+        const answer = await answerVisitQuestion(question, {
+          clientName: manager.getActiveMeta().clientName,
+          blockers: state.blockers,
+          flags: state.flags,
+          items: state.items,
+          results: state.results,
+        });
+
+        let audioBase64: string | null = null;
+        try {
+          const wav = await synthesizeSpeechWav(answer);
+          audioBase64 = wav.toString("base64");
+        } catch {
+          // Return text answer even if TTS is unavailable.
+        }
+
+        sendJson(res, 200, { ok: true, question, answer, audioBase64 });
         return;
       }
 

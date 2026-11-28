@@ -1,3 +1,4 @@
+import type { Flag, FlatItem, ItemResult } from "../shared/types.ts";
 import type { Blocker } from "./gate.ts";
 import { generateJson } from "./gemini.ts";
 import { HttpError, maskPii } from "./security.ts";
@@ -7,6 +8,14 @@ const SPEECH_SUMMARY_SCHEMA: Record<string, unknown> = {
   required: ["script"],
   properties: {
     script: { type: "STRING" },
+  },
+};
+
+const VOICE_ANSWER_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  required: ["answer"],
+  properties: {
+    answer: { type: "STRING" },
   },
 };
 
@@ -102,6 +111,88 @@ export async function summarizeBlockersForSpeech(
   }
 
   return buildBlockerSpeechText(blockers);
+}
+
+export type VisitQaContext = {
+  clientName: string;
+  blockers: Blocker[];
+  flags: Flag[];
+  items: FlatItem[];
+  results: ItemResult[];
+};
+
+export async function answerVisitQuestion(
+  question: string,
+  ctx: VisitQaContext
+): Promise<string> {
+  const cleanQ = question.trim();
+  if (!cleanQ) {
+    throw new HttpError(400, "Question is required");
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return buildBlockerSpeechText(ctx.blockers);
+  }
+
+  const itemById = new Map(ctx.items.map((it) => [it.id, it]));
+  const summarizedItems = ctx.results
+    .filter((r) => r.status !== "missing")
+    .slice(0, 45)
+    .map((r) => {
+      const it = itemById.get(r.itemId);
+      if (!it) return null;
+      const partMap = new Map(it.parts.map((p) => [p.id, p.text]));
+      const value =
+        r.status === "not_applicable"
+          ? `Not applicable (${r.note || "excluded"})`
+          : it.type === "Image"
+            ? `${r.images.length} of ${it.parts.length || 1} photo(s) attached`
+            : r.partIds.length > 0
+              ? r.partIds.map((id) => partMap.get(id) ?? id).join(", ")
+              : r.text || r.note || r.status;
+      return {
+        block: it.blockName,
+        title: it.title,
+        status: r.status,
+        value,
+      };
+    })
+    .filter(Boolean);
+
+  const prompt = [
+    "You are VisitProof, a calm and concise voice copilot for a solar and heat pump consultant on a customer site visit.",
+    `Client: ${ctx.clientName || "Site visit"}`,
+    `Open blockers (${ctx.blockers.length}): ${JSON.stringify(
+      ctx.blockers.slice(0, 15).map((b) => ({
+        owner: b.owner,
+        kind: b.kind,
+        title: b.title,
+        reason: b.reason,
+      }))
+    )}`,
+    `Risk flags (${ctx.flags.length}): ${JSON.stringify(
+      ctx.flags.slice(0, 10).map((f) => ({ level: f.level, text: f.text }))
+    )}`,
+    `Checked checklist items: ${JSON.stringify(summarizedItems)}`,
+    `Consultant question: ${cleanQ}`,
+    "Rules:",
+    "- Answer directly in 1 to 3 short, natural spoken sentences (maximum 65 words).",
+    "- Use ONLY the visit facts above. If something is missing or not checked yet, say so plainly.",
+    "- Plain spoken English only. No markdown, no bullet points, no colons, no field IDs.",
+  ].join("\n");
+
+  const res = await generateJson<{ answer: string }>({
+    thinking: "low",
+    timeoutMs: 15_000,
+    parts: [{ text: prompt }],
+    schema: VOICE_ANSWER_SCHEMA,
+  });
+
+  const answer = res.data?.answer?.replace(/\s+/g, " ").trim();
+  if (!answer) {
+    return buildBlockerSpeechText(ctx.blockers);
+  }
+  return answer.length > MAX_TTS_CHARS ? `${answer.slice(0, MAX_TTS_CHARS - 3)}...` : answer;
 }
 
 export function parseGradiumAsrNdjson(ndjson: string): string {

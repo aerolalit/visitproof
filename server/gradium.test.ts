@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildBlockerSpeechText, parseGradiumAsrNdjson } from "./gradium.ts";
+import { answerVisitQuestion, buildBlockerSpeechText, parseGradiumAsrNdjson } from "./gradium.ts";
 
 describe("gradium", () => {
   it("builds concise spoken summary for zero or multiple blockers", () => {
@@ -39,5 +39,22 @@ describe("gradium", () => {
     assert.throws(() => {
       parseGradiumAsrNdjson(JSON.stringify({ type: "error", message: "bad audio" }));
     }, /Gradium ASR error/);
+  });
+
+  it("falls back cleanly when answering a visit question without GEMINI_API_KEY", async () => {
+    const prev = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const answer = await answerVisitQuestion("Can I leave?", {
+        clientName: "Test House",
+        blockers: [],
+        flags: [],
+        items: [],
+        results: [],
+      });
+      assert.match(answer, /Safe to leave/);
+    } finally {
+      if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
+    }
   });
 });

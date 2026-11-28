@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  AudioLines,
   BarChart3,
   Camera,
   Check,
@@ -15,6 +16,7 @@ import {
   Paperclip,
   Play,
   Plus,
+  Send,
   Shield,
   ShieldCheck,
   Square,
@@ -202,6 +204,11 @@ export default function App() {
   } | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PublicPhoto | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askRecording, setAskRecording] = useState(false);
+  const [askBusy, setAskBusy] = useState(false);
+  const [askInput, setAskInput] = useState("");
+  const [askHistory, setAskHistory] = useState<{ id: string; question: string; answer: string; audioBase64?: string | null }[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [burstShots, setBurstShots] = useState<{ id: string; preview: string; status: "uploading" | "ok" | "flagged"; note?: string }[]>([]);
@@ -219,6 +226,14 @@ export default function App() {
   const lastVisitsJson = useRef("");
   const toastTimer = useRef<number | null>(null);
   const recorderRef = useRef<{
+    stream: MediaStream;
+    ctx: AudioContext;
+    source: MediaStreamAudioSourceNode;
+    processor: ScriptProcessorNode;
+    gain: GainNode;
+    chunks: Float32Array[];
+  } | null>(null);
+  const askRecorderRef = useRef<{
     stream: MediaStream;
     ctx: AudioContext;
     source: MediaStreamAudioSourceNode;
@@ -298,6 +313,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (lightboxPhoto) setLightboxPhoto(null);
+      else if (askOpen) setAskOpen(false);
       else if (qrModal) setQrModal(null);
       else if (naModal) setNaModal(null);
       else if (uploadOpen) setUploadOpen(false);
@@ -310,7 +326,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxPhoto, qrModal, naModal, uploadOpen, newVisitOpen, sourcesOpen, sheetOpen]);
+  }, [lightboxPhoto, askOpen, qrModal, naModal, uploadOpen, newVisitOpen, sourcesOpen, sheetOpen]);
 
   const maps = useMemo(() => {
     const itemById = new Map((data?.items ?? []).map((it) => [it.id, it]));
@@ -351,6 +367,8 @@ export default function App() {
     setOpenBlocks({});
     setSourcesOpen(null);
     setLightboxPhoto(null);
+    setAskOpen(false);
+    setAskHistory([]);
     setSelectedItemId(null);
     setSheetOpen(false);
     setActiveTab("gate");
@@ -601,6 +619,127 @@ export default function App() {
     }
     setSpeaking(false);
   }, []);
+
+  const playBase64Wav = useCallback(
+    async (base64: string) => {
+      stopSpeaking();
+      try {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: "audio/wav" });
+        const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
+        const audio = audioRef.current ?? new Audio();
+        audioRef.current = audio;
+        audio.src = url;
+        setSpeaking(true);
+        audio.onended = () => stopSpeaking();
+        audio.onerror = () => stopSpeaking();
+        await audio.play();
+      } catch {
+        stopSpeaking();
+      }
+    },
+    [stopSpeaking]
+  );
+
+  const sendAskPayload = async (init: RequestInit) => {
+    setAskBusy(true);
+    try {
+      const res = await fetch("/api/voice/ask", init);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not answer question");
+        return;
+      }
+      const turn = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        question: String(body.question || ""),
+        answer: String(body.answer || ""),
+        audioBase64: typeof body.audioBase64 === "string" ? body.audioBase64 : null,
+      };
+      setAskHistory((prev) => [...prev, turn]);
+      if (turn.audioBase64) {
+        void playBase64Wav(turn.audioBase64);
+      }
+    } catch {
+      showToast("Network error contacting copilot");
+    } finally {
+      setAskBusy(false);
+    }
+  };
+
+  const askTextQuestion = async (q: string) => {
+    const clean = q.trim();
+    if (!clean || askBusy) return;
+    setAskInput("");
+    await sendAskPayload({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: clean }),
+    });
+  };
+
+  const stopAskRecorder = async () => {
+    const rec = askRecorderRef.current;
+    if (!rec) return null;
+    askRecorderRef.current = null;
+    setAskRecording(false);
+    rec.processor.disconnect();
+    rec.source.disconnect();
+    rec.gain.disconnect();
+    rec.stream.getTracks().forEach((t) => t.stop());
+    const sampleRate = rec.ctx.sampleRate;
+    await rec.ctx.close().catch(() => {});
+    return { chunks: rec.chunks, sampleRate };
+  };
+
+  const toggleAskVoice = async () => {
+    if (askBusy) return;
+    stopSpeaking();
+    if (askRecorderRef.current) {
+      const recorded = await stopAskRecorder();
+      if (!recorded || recorded.chunks.length === 0) return;
+      const wav = encodeWav16k(recorded.chunks, recorded.sampleRate);
+      await sendAskPayload({
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+      });
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast("Microphone is not supported in this browser");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const chunks: Float32Array[] = [];
+      processor.onaudioprocess = (ev) => chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      source.connect(processor);
+      processor.connect(gain);
+      gain.connect(ctx.destination);
+      askRecorderRef.current = { stream, ctx, source, processor, gain, chunks };
+      setAskRecording(true);
+    } catch {
+      showToast("Microphone access denied");
+    }
+  };
+
+  const closeAskSheet = () => {
+    void stopAskRecorder();
+    stopSpeaking();
+    setAskOpen(false);
+  };
 
   const speakBlockers = async () => {
     if (speaking) {
@@ -1016,18 +1155,29 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={speakBlockers}
-              aria-label={speaking ? "Stop voice briefing" : "Speak blockers aloud"}
-              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
-                speaking
-                  ? "bg-[#141413] text-white border-[#141413] ring-4 ring-[#141413]/15"
-                  : "bg-[#F6F6F4] text-[#141413] border-[#E4E4DF]"
-              }`}
-            >
-              {speaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-5 h-5" />}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAskOpen(true)}
+                aria-label="Ask VisitProof voice copilot"
+                className="h-11 px-3 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+              >
+                <AudioLines className="w-4 h-4" />
+                <span>Ask</span>
+              </button>
+              <button
+                type="button"
+                onClick={speakBlockers}
+                aria-label={speaking ? "Stop voice briefing" : "Speak blockers aloud"}
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
+                  speaking
+                    ? "bg-[#141413] text-white border-[#141413] ring-4 ring-[#141413]/15"
+                    : "bg-[#F6F6F4] text-[#141413] border-[#E4E4DF]"
+                }`}
+              >
+                {speaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-5 h-5" />}
+              </button>
+            </div>
           </header>
 
           {(analyzing || data?.running) && (
@@ -1997,6 +2147,124 @@ export default function App() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ASK COPILOT VOICE ASSISTANT SHEET */}
+      {askOpen && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) closeAskSheet(); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4"
+        >
+          <div className="w-full max-w-md max-h-[85dvh] rounded-t-3xl lg:rounded-3xl bg-white flex flex-col overflow-hidden shadow-2xl">
+            <div className="p-4 border-b border-[#E4E4DF] space-y-2">
+              <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-base font-extrabold truncate">Ask VisitProof</h3>
+                  <p className="text-xs text-[#6E6D66] truncate">
+                    Voice Q&amp;A grounded on {data?.activeVisit?.clientName || "this visit"}
+                  </p>
+                </div>
+                <button type="button" onClick={closeAskSheet} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {askHistory.length === 0 ? (
+                <div className="space-y-3 py-2">
+                  <p className="text-xs text-[#6E6D66]">
+                    Tap the mic and ask anything about this visit, or try a quick question:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      "What do I still need to ask the homeowner?",
+                      "Which photos are still missing?",
+                      "Are there any red flags or conflicts?",
+                    ].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        disabled={askBusy}
+                        onClick={() => void askTextQuestion(q)}
+                        className="text-left px-3 py-2 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-xs font-bold text-[#141413] active:scale-[0.98] transition disabled:opacity-50"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                askHistory.map((turn) => (
+                  <div key={turn.id} className="space-y-2">
+                    <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold">
+                      {turn.question}
+                    </div>
+                    <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
+                      <p className="leading-relaxed">{turn.answer}</p>
+                      {turn.audioBase64 && (
+                        <button
+                          type="button"
+                          onClick={() => void playBase64Wav(turn.audioBase64!)}
+                          className="h-8 px-2.5 rounded-lg bg-white border border-[#E4E4DF] text-[11px] font-bold text-[#141413] inline-flex items-center gap-1.5"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>Replay voice</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+              {askBusy && (
+                <div className="text-xs font-bold text-[#6E6D66] animate-pulse">
+                  Listening &amp; checking visit evidence...
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 pb-safe border-t border-[#E4E4DF] bg-[#FAF9F7] space-y-2.5">
+              <button
+                type="button"
+                disabled={askBusy}
+                onClick={toggleAskVoice}
+                className={`w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50 ${
+                  askRecording
+                    ? "bg-[#ED543C] text-white ring-4 ring-[#ED543C]/25"
+                    : "bg-[#141413] text-white"
+                }`}
+              >
+                {askRecording ? <Square className="w-4 h-4" /> : <Mic className="w-5 h-5" />}
+                <span>{askRecording ? "Tap to stop & get answer" : askBusy ? "Thinking..." : "Tap to ask by voice"}</span>
+              </button>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void askTextQuestion(askInput);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  value={askInput}
+                  onChange={(e) => setAskInput(e.target.value)}
+                  disabled={askBusy || askRecording}
+                  placeholder="Or type a question..."
+                  className="flex-1 h-11 rounded-xl border border-[#D5D4CC] bg-white px-3 text-xs font-medium"
+                />
+                <button
+                  type="submit"
+                  disabled={askBusy || askRecording || !askInput.trim()}
+                  aria-label="Send question"
+                  className="w-11 h-11 rounded-xl bg-[#141413] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
             </div>
           </div>
         </div>
