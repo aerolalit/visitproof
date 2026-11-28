@@ -165,11 +165,15 @@ function validateTranscript(raw: unknown): Transcript {
 
 export function createServer(options: ServerOptions = {}): http.Server {
   const defaultChecklist = resolve("samples/sample-checklist.json");
+  const defaultTranscript = resolve("samples/sample-transcript.json");
   const checklistPath =
     options.checklistPath ??
     process.env.CHECKLIST ??
     (existsSync(defaultChecklist) ? defaultChecklist : "");
-  const transcriptPath = options.transcriptPath ?? process.env.TRANSCRIPT;
+  const transcriptPath =
+    options.transcriptPath ??
+    process.env.TRANSCRIPT ??
+    (existsSync(defaultTranscript) ? defaultTranscript : undefined);
   const photosDir = options.photosDir ?? process.env.PHOTOS_DIR;
   const photoListPath = options.photoListPath ?? process.env.PHOTO_LIST;
   const publicUrl = options.publicUrl ?? process.env.PUBLIC_URL;

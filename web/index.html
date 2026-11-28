@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>VisitProof</title>
     <link rel="stylesheet" href="/styles.css">
   </head>
@@ -10,82 +10,213 @@
     <header class="app-header">
       <div class="brand-group">
         <h1 class="brand">VisitProof</h1>
-        <span id="meetingName" class="meeting-name">Loading visit...</span>
+        <span id="meetingName" class="meeting-name">Site visit copilot</span>
       </div>
       <div class="header-actions">
-        <label class="btn file-btn">
-          <span>Add transcript</span>
-          <input id="transcriptInput" type="file" accept=".json,application/json">
-        </label>
-        <label class="btn file-btn">
-          <span>Add photos</span>
-          <input id="photosInput" type="file" accept="image/jpeg,image/png,image/*" multiple>
-        </label>
-        <button id="analyzeBtn" class="btn btn-primary" type="button">Analyze visit</button>
+        <button id="uploadModalBtn" class="btn btn-sm" type="button">
+          <span>Upload</span>
+          <span id="uploadDot" class="dot-badge hidden"></span>
+        </button>
+        <button id="analyzeBtn" class="btn btn-primary btn-sm" type="button">Analyze</button>
       </div>
     </header>
 
     <div id="progressBar" class="progress-bar-wrap hidden" role="status" aria-live="polite">
-      <span id="progressText">Analyzing...</span>
-      <span id="progressTimer">0.0s</span>
+      <div class="progress-top">
+        <span id="progressText">Analyzing...</span>
+        <span id="progressTimer">0.0s</span>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
     </div>
 
     <main class="container">
-      <section id="gateBanner" class="gate-banner gate-red" aria-live="polite">
-        <div>
-          <div class="gate-kicker">Can I leave?</div>
-          <h2 id="gateHeadline" class="gate-headline">Checking visit...</h2>
+      <nav class="desktop-tabs" aria-label="Main sections">
+        <button class="tab-btn active" data-tab="gate" type="button">
+          <span>Gate</span>
+          <span id="badgeGateDesktop" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="checklist" type="button">
+          <span>Checklist</span>
+          <span id="badgeChecklistDesktop" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="flags" type="button">
+          <span>Flags</span>
+          <span id="badgeFlagsDesktop" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="proof" type="button">
+          <span>Proof Board</span>
+          <span id="badgeProofDesktop" class="tab-badge">0</span>
+        </button>
+      </nav>
+
+      <div id="workspaceGrid" class="workspace">
+        <div class="main-col">
+          <!-- TAB 1: GATE -->
+          <section id="tabGate" class="tab-panel active">
+            <section id="onboardingCard" class="onboarding-card hidden">
+              <div class="onboarding-kicker">First-time guide</div>
+              <h2 class="onboarding-title">Can you leave the site?</h2>
+              <p class="onboarding-sub">Check site-visit photos and conversation against the installer checklist with evidence.</p>
+              <ol class="stepper">
+                <li>
+                  <span class="step-num">1</span>
+                  <div>
+                    <strong>Load a visit</strong>
+                    <span>Try the built-in sample visit or upload your own transcript and photos.</span>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">2</span>
+                  <div>
+                    <strong>Run AI verification</strong>
+                    <span>Extracts answers, quotes, and photo evidence in seconds.</span>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">3</span>
+                  <div>
+                    <strong>Clear blockers to Green</strong>
+                    <span>Retake refused photos, confirm open items, and leave with confidence.</span>
+                  </div>
+                </li>
+              </ol>
+              <div class="onboarding-actions">
+                <button id="runSampleBtn" class="btn btn-primary btn-lg" type="button">Run sample visit</button>
+                <button id="onboardingUploadBtn" class="btn btn-lg" type="button">Upload your own files</button>
+              </div>
+            </section>
+
+            <section id="gateBanner" class="gate-banner gate-red" aria-live="polite">
+              <div class="gate-top">
+                <div>
+                  <div class="gate-kicker">Can I leave?</div>
+                  <h2 id="gateHeadline" class="gate-headline">Checking visit...</h2>
+                  <div id="gateMeta" class="gate-meta"></div>
+                </div>
+              </div>
+              <div class="readiness-wrap">
+                <div class="readiness-label">
+                  <span id="readinessText">0 of 0 items ready</span>
+                  <span id="readinessPct">0%</span>
+                </div>
+                <div class="readiness-track">
+                  <div id="readinessFill" class="readiness-fill"></div>
+                </div>
+              </div>
+              <div class="voice-actions">
+                <button id="speakBlockersBtn" class="btn btn-banner" type="button">Speak blockers</button>
+                <button id="voiceNoteBtn" class="btn btn-banner" type="button">Voice note</button>
+              </div>
+            </section>
+
+            <section id="blockersSection" class="section-card">
+              <div class="section-header-row">
+                <h3 class="section-title">
+                  <span>Actionable Blockers</span>
+                  <span id="blockersCount" class="count-pill">0</span>
+                </h3>
+              </div>
+              <div id="ownerFilters" class="pill-strip"></div>
+              <div id="blockersList"></div>
+            </section>
+          </section>
+
+          <!-- TAB 2: CHECKLIST -->
+          <section id="tabChecklist" class="tab-panel">
+            <section class="section-card">
+              <div class="section-header-row">
+                <h3 class="section-title">
+                  <span>Checklist &amp; Evidence</span>
+                  <span id="checklistCount" class="count-pill">0</span>
+                </h3>
+              </div>
+              <div id="checklistFilters" class="pill-strip"></div>
+              <div id="checklistRoot"></div>
+            </section>
+          </section>
+
+          <!-- TAB 3: FLAGS -->
+          <section id="tabFlags" class="tab-panel">
+            <section class="section-card">
+              <h3 class="section-title">
+                <span>Risk Flags &amp; Conflicts</span>
+                <span id="flagsCount" class="count-pill">0</span>
+              </h3>
+              <div id="flagsList"></div>
+            </section>
+          </section>
+
+          <!-- TAB 4: PROOF BOARD -->
+          <section id="tabProof" class="tab-panel">
+            <section class="section-card">
+              <h3 class="section-title">
+                <span>Proof Board (4-visit eval)</span>
+                <span id="proofBoardCount" class="count-pill">0</span>
+              </h3>
+              <p class="section-sub">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+              <div id="proofBoardRoot" class="empty-state">Loading benchmark results...</div>
+            </section>
+          </section>
         </div>
-        <div class="gate-right">
-          <div id="gateMeta" class="gate-meta"></div>
-          <div class="voice-actions">
-            <button id="speakBlockersBtn" class="btn btn-sm btn-banner" type="button">Speak blockers</button>
-            <button id="voiceNoteBtn" class="btn btn-sm btn-banner" type="button">Record voice note</button>
-          </div>
-        </div>
-      </section>
 
-      <div class="workspace">
-        <div class="left-col">
-          <section id="blockersSection" class="section-card">
-            <h3 class="section-title">
-              <span>Blockers</span>
-              <span id="blockersCount" class="count-pill">0</span>
-            </h3>
-            <div id="blockersList"></div>
-          </section>
-
-          <section class="section-card">
-            <h3 class="section-title">
-              <span>Checklist</span>
-              <span id="checklistCount" class="count-pill">0</span>
-            </h3>
-            <div id="checklistRoot"></div>
-          </section>
-
-          <section class="section-card">
-            <h3 class="section-title">
-              <span>Flags</span>
-              <span id="flagsCount" class="count-pill">0</span>
-            </h3>
-            <div id="flagsList"></div>
-          </section>
-
-          <section id="proofBoardSection" class="section-card">
-            <h3 class="section-title">
-              <span>Proof Board (4-visit eval)</span>
-              <span id="proofBoardCount" class="count-pill">0</span>
-            </h3>
-            <div id="proofBoardRoot" class="empty-state">Loading benchmark results...</div>
-          </section>
-        </div>
-
+        <div id="detailBackdrop" class="detail-backdrop hidden"></div>
         <aside id="detailPanel" class="detail-panel mobile-closed" aria-label="Item evidence and edit">
-          <div id="detailContent" class="empty-state">Select a checklist item to view evidence or edit its value.</div>
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <div id="detailContent" class="empty-state">Tap any checklist item or blocker to inspect evidence or edit its value.</div>
         </aside>
       </div>
     </main>
 
+    <!-- Mobile Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button class="bottom-tab active" data-tab="gate" type="button">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Gate</span>
+        <span id="badgeGateMobile" class="nav-badge">0</span>
+      </button>
+      <button class="bottom-tab" data-tab="checklist" type="button">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>Checklist</span>
+        <span id="badgeChecklistMobile" class="nav-badge">0</span>
+      </button>
+      <button class="bottom-tab" data-tab="flags" type="button">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+        <span>Flags</span>
+        <span id="badgeFlagsMobile" class="nav-badge">0</span>
+      </button>
+      <button class="bottom-tab" data-tab="proof" type="button">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>Proof</span>
+        <span id="badgeProofMobile" class="nav-badge">0</span>
+      </button>
+    </nav>
+
+    <!-- Upload Modal -->
+    <dialog id="uploadDialog" class="modal">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h3 class="modal-title">Upload visit files</h3>
+          <button id="uploadCloseBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <p class="modal-hint">Upload your own transcript JSON and site photos, or run the built-in sample visit.</p>
+        <div id="uploadSummary" class="upload-summary">0 photos · 0 transcript segments loaded</div>
+        <label class="btn btn-lg file-btn">
+          <span>Choose transcript (.json)</span>
+          <input id="transcriptInput" type="file" accept=".json,application/json">
+        </label>
+        <label class="btn btn-lg file-btn">
+          <span>Choose site photos (JPEG / PNG)</span>
+          <input id="photosInput" type="file" accept="image/jpeg,image/png,image/*" multiple>
+        </label>
+        <div class="form-actions">
+          <button id="uploadAnalyzeBtn" class="btn btn-primary btn-lg" type="button">Analyze visit now</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- QR Capture Modal -->
     <dialog id="qrDialog" class="modal">
       <div class="modal-inner">
         <div class="modal-header">
@@ -93,14 +224,15 @@
           <button id="qrCloseBtn" class="btn btn-sm" type="button">Close</button>
         </div>
         <div id="qrBody" class="qr-wrap"></div>
-        <label class="btn btn-primary file-btn">
-          <span>Upload photo from this device</span>
+        <label class="btn btn-primary btn-lg file-btn">
+          <span>Take or choose photo on this device</span>
           <input id="qrFallbackInput" type="file" accept="image/*" capture="environment">
         </label>
         <div id="qrUploadStatus" class="empty-state hidden"></div>
       </div>
     </dialog>
 
+    <!-- Not Applicable Modal -->
     <dialog id="naDialog" class="modal">
       <form id="naForm" class="modal-inner" method="dialog">
         <div class="modal-header">
@@ -110,7 +242,7 @@
         <label for="naReasonInput">Reason (required)</label>
         <textarea id="naReasonInput" class="text-input" rows="3" required placeholder="Why does this item not apply?"></textarea>
         <div class="form-actions">
-          <button class="btn btn-primary" type="submit">Save</button>
+          <button class="btn btn-primary btn-lg" type="submit">Save as N/A</button>
         </div>
       </form>
     </dialog>

@@ -16,6 +16,12 @@ const el = (tag, props = {}, ...children) => {
 
 const state = {
   data: null,
+  activeTab: "gate",
+  ownerFilter: "ALL",
+  checklistFilter: "ALL",
+  openAccordions: new Set(),
+  initializedAccordions: false,
+  prevBlockerCount: null,
   selectedItemId: null,
   mobileDetailOpen: false,
   hasCustomUpload: false,
@@ -29,27 +35,45 @@ const state = {
 
 const dom = {
   meetingName: document.getElementById("meetingName"),
-  transcriptInput: document.getElementById("transcriptInput"),
-  photosInput: document.getElementById("photosInput"),
+  uploadModalBtn: document.getElementById("uploadModalBtn"),
+  uploadDot: document.getElementById("uploadDot"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   progressBar: document.getElementById("progressBar"),
   progressText: document.getElementById("progressText"),
   progressTimer: document.getElementById("progressTimer"),
+  progressFill: document.getElementById("progressFill"),
+  workspaceGrid: document.getElementById("workspaceGrid"),
+  onboardingCard: document.getElementById("onboardingCard"),
+  runSampleBtn: document.getElementById("runSampleBtn"),
+  onboardingUploadBtn: document.getElementById("onboardingUploadBtn"),
   gateBanner: document.getElementById("gateBanner"),
   gateHeadline: document.getElementById("gateHeadline"),
   gateMeta: document.getElementById("gateMeta"),
+  readinessText: document.getElementById("readinessText"),
+  readinessPct: document.getElementById("readinessPct"),
+  readinessFill: document.getElementById("readinessFill"),
   speakBlockersBtn: document.getElementById("speakBlockersBtn"),
   voiceNoteBtn: document.getElementById("voiceNoteBtn"),
+  blockersSection: document.getElementById("blockersSection"),
   blockersCount: document.getElementById("blockersCount"),
+  ownerFilters: document.getElementById("ownerFilters"),
   blockersList: document.getElementById("blockersList"),
   checklistCount: document.getElementById("checklistCount"),
+  checklistFilters: document.getElementById("checklistFilters"),
   checklistRoot: document.getElementById("checklistRoot"),
   flagsCount: document.getElementById("flagsCount"),
   flagsList: document.getElementById("flagsList"),
   proofBoardCount: document.getElementById("proofBoardCount"),
   proofBoardRoot: document.getElementById("proofBoardRoot"),
+  detailBackdrop: document.getElementById("detailBackdrop"),
   detailPanel: document.getElementById("detailPanel"),
   detailContent: document.getElementById("detailContent"),
+  uploadDialog: document.getElementById("uploadDialog"),
+  uploadCloseBtn: document.getElementById("uploadCloseBtn"),
+  uploadSummary: document.getElementById("uploadSummary"),
+  transcriptInput: document.getElementById("transcriptInput"),
+  photosInput: document.getElementById("photosInput"),
+  uploadAnalyzeBtn: document.getElementById("uploadAnalyzeBtn"),
   qrDialog: document.getElementById("qrDialog"),
   qrTitle: document.getElementById("qrTitle"),
   qrBody: document.getElementById("qrBody"),
@@ -61,7 +85,15 @@ const dom = {
   naTitle: document.getElementById("naTitle"),
   naReasonInput: document.getElementById("naReasonInput"),
   naCancelBtn: document.getElementById("naCancelBtn"),
-  toast: document.getElementById("toast")
+  toast: document.getElementById("toast"),
+  badgeGateDesktop: document.getElementById("badgeGateDesktop"),
+  badgeChecklistDesktop: document.getElementById("badgeChecklistDesktop"),
+  badgeFlagsDesktop: document.getElementById("badgeFlagsDesktop"),
+  badgeProofDesktop: document.getElementById("badgeProofDesktop"),
+  badgeGateMobile: document.getElementById("badgeGateMobile"),
+  badgeChecklistMobile: document.getElementById("badgeChecklistMobile"),
+  badgeFlagsMobile: document.getElementById("badgeFlagsMobile"),
+  badgeProofMobile: document.getElementById("badgeProofMobile")
 };
 
 let toastTimer = null;
@@ -84,7 +116,7 @@ function statusLabel(status) {
     filled: "Filled",
     missing: "Missing",
     conflict: "Conflict",
-    needs_human: "Needs human",
+    needs_human: "Needs review",
     not_applicable: "N/A"
   };
   return map[status] || status || "Missing";
@@ -111,7 +143,46 @@ function summarizeValue(item, res) {
     return res.partIds.map((id) => partMap.get(id) || id).join(", ");
   }
   if (res.text) return res.text;
-  return res.note || "No value";
+  return res.note || "No value yet";
+}
+
+function setActiveTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  const panels = {
+    gate: document.getElementById("tabGate"),
+    checklist: document.getElementById("tabChecklist"),
+    flags: document.getElementById("tabFlags"),
+    proof: document.getElementById("tabProof")
+  };
+  for (const [k, node] of Object.entries(panels)) {
+    if (node) node.classList.toggle("active", k === tab);
+  }
+  const showDesktopSplit = tab !== "proof";
+  dom.workspaceGrid.classList.toggle("with-detail", showDesktopSplit);
+  if (tab === "proof") {
+    dom.detailPanel.classList.add("hidden");
+  } else {
+    dom.detailPanel.classList.remove("hidden");
+  }
+}
+
+function setBadge(elDesktop, elMobile, text, tone) {
+  for (const node of [elDesktop, elMobile]) {
+    if (!node) continue;
+    node.textContent = text;
+    node.classList.remove("badge-danger", "badge-ok");
+    if (tone) node.classList.add(tone);
+  }
+}
+
+function isUnanalyzed(data) {
+  const hasSegs = (data.segments || []).length > 0;
+  const hasPhotos = (data.photos || []).length > 0;
+  const hasAnyFilled = (data.results || []).some((r) => r.status !== "missing");
+  return !hasSegs && !hasPhotos && !hasAnyFilled && !data.running && !state.analyzing;
 }
 
 function renderProgress(progress, running) {
@@ -119,8 +190,15 @@ function renderProgress(progress, running) {
     dom.progressBar.classList.remove("hidden");
     const p = progress || { photosDone: 0, photosTotal: 0, transcriptDone: false };
     const tState = p.transcriptDone ? "Transcript done" : "Analyzing transcript";
-    dom.progressText.textContent = `Photos ${p.photosDone} of ${p.photosTotal} · ${tState}`;
+    dom.progressText.textContent = p.photosTotal > 0
+      ? `Photos ${p.photosDone} of ${p.photosTotal} · ${tState}`
+      : tState;
+    const stepsTotal = (p.photosTotal || 0) + 1;
+    const stepsDone = (p.photosDone || 0) + (p.transcriptDone ? 1 : 0);
+    const pct = Math.max(12, Math.min(98, Math.round((stepsDone / stepsTotal) * 100)));
+    dom.progressFill.style.width = `${pct}%`;
     dom.analyzeBtn.disabled = true;
+    dom.analyzeBtn.textContent = "Analyzing...";
     if (!state.timerId) {
       state.analyzeStartMs = state.analyzeStartMs || Date.now();
       state.timerId = setInterval(() => {
@@ -131,6 +209,7 @@ function renderProgress(progress, running) {
   } else {
     dom.progressBar.classList.add("hidden");
     dom.analyzeBtn.disabled = false;
+    dom.analyzeBtn.textContent = "Analyze";
     if (state.timerId) {
       clearInterval(state.timerId);
       state.timerId = null;
@@ -139,22 +218,56 @@ function renderProgress(progress, running) {
   }
 }
 
-function renderBanner(data) {
+function renderGateAndBadges(data, maps) {
   const blockers = data.blockers || [];
   const n = blockers.length;
+  const items = (data.items || []).filter((it) => it.type !== "Title" && it.type !== "Description" && it.type !== "Signature");
+  let readyCount = 0;
+  let actionCount = 0;
+  for (const it of items) {
+    const st = maps.resultById.get(it.id)?.status || "missing";
+    if (st === "filled" || st === "not_applicable") readyCount++;
+    else actionCount++;
+  }
+  const pct = items.length > 0 ? Math.round((readyCount / items.length) * 100) : 0;
+
+  const showOnboarding = isUnanalyzed(data);
+  dom.onboardingCard.classList.toggle("hidden", !showOnboarding);
+  dom.gateBanner.classList.toggle("hidden", showOnboarding);
+  dom.blockersSection.classList.toggle("hidden", showOnboarding);
+
   dom.gateBanner.classList.toggle("gate-red", n > 0);
   dom.gateBanner.classList.toggle("gate-green", n === 0);
+  if (state.prevBlockerCount !== null && state.prevBlockerCount > 0 && n === 0) {
+    dom.gateBanner.classList.add("pulse-clear");
+    setTimeout(() => dom.gateBanner.classList.remove("pulse-clear"), 600);
+  }
+  state.prevBlockerCount = n;
+
   dom.gateHeadline.textContent = n > 0
     ? `Do not leave yet: ${n} blocker${n === 1 ? "" : "s"}`
     : "Safe to leave";
+
   const photoCount = (data.photos || []).length;
   const segCount = (data.segments || []).length;
   dom.gateMeta.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"}`;
+  dom.uploadSummary.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"} loaded`;
+  dom.uploadDot.classList.toggle("hidden", !state.hasCustomUpload);
+
+  dom.readinessText.textContent = `${readyCount} of ${items.length} items ready`;
+  dom.readinessPct.textContent = `${pct}%`;
+  dom.readinessFill.style.width = `${pct}%`;
+
+  setBadge(dom.badgeGateDesktop, dom.badgeGateMobile, n > 0 ? String(n) : "OK", n > 0 ? "badge-danger" : "badge-ok");
+  setBadge(dom.badgeChecklistDesktop, dom.badgeChecklistMobile, `${readyCount}/${items.length}`, actionCount === 0 && items.length > 0 ? "badge-ok" : null);
+  const flagCount = (data.flags || []).length;
+  setBadge(dom.badgeFlagsDesktop, dom.badgeFlagsMobile, String(flagCount), flagCount > 0 ? "badge-danger" : null);
 }
 
 function renderBlockers(data, maps) {
   const blockers = data.blockers || [];
   dom.blockersCount.textContent = String(blockers.length);
+  dom.ownerFilters.replaceChildren();
   dom.blockersList.replaceChildren();
 
   if (blockers.length === 0) {
@@ -162,8 +275,45 @@ function renderBlockers(data, maps) {
     return;
   }
 
-  const byOwner = new Map();
+  const ownerCounts = new Map();
+  const canonicalOrder = ["Consultant on site", "Ask the homeowner", "Electrician"];
   for (const b of blockers) {
+    const owner = b.owner || "Unassigned";
+    ownerCounts.set(owner, (ownerCounts.get(owner) || 0) + 1);
+  }
+  const owners = [
+    ...canonicalOrder.filter((o) => ownerCounts.has(o)),
+    ...[...ownerCounts.keys()].filter((o) => !canonicalOrder.includes(o))
+  ];
+  if (state.ownerFilter !== "ALL" && !ownerCounts.has(state.ownerFilter)) {
+    state.ownerFilter = "ALL";
+  }
+
+  dom.ownerFilters.append(
+    el("button", {
+      type: "button",
+      className: `filter-pill${state.ownerFilter === "ALL" ? " active" : ""}`,
+      text: `All (${blockers.length})`,
+      onClick: () => { state.ownerFilter = "ALL"; renderBlockers(state.data, getMaps(state.data)); }
+    })
+  );
+  for (const owner of owners) {
+    dom.ownerFilters.append(
+      el("button", {
+        type: "button",
+        className: `filter-pill${state.ownerFilter === owner ? " active" : ""}`,
+        text: `${owner} (${ownerCounts.get(owner)})`,
+        onClick: () => { state.ownerFilter = owner; renderBlockers(state.data, getMaps(state.data)); }
+      })
+    );
+  }
+
+  const filtered = state.ownerFilter === "ALL"
+    ? blockers
+    : blockers.filter((b) => (b.owner || "Unassigned") === state.ownerFilter);
+
+  const byOwner = new Map();
+  for (const b of filtered) {
     const owner = b.owner || "Unassigned";
     if (!byOwner.has(owner)) byOwner.set(owner, []);
     byOwner.get(owner).push(b);
@@ -179,22 +329,22 @@ function renderBlockers(data, maps) {
       if (isPhoto) {
         actions.append(el("button", {
           type: "button",
-          className: "btn btn-primary btn-sm",
+          className: "btn btn-primary btn-main",
           text: "Take photo",
           onClick: () => openQrDialog(b.itemId, b.partId, b.title)
         }));
       }
       actions.append(el("button", {
         type: "button",
-        className: "btn btn-sm",
+        className: isPhoto ? "btn" : "btn btn-primary btn-main",
         text: "Answer",
         onClick: () => selectItem(b.itemId, true)
       }));
       if (b.itemId) {
         actions.append(el("button", {
           type: "button",
-          className: "btn btn-sm",
-          text: "Not applicable",
+          className: "btn",
+          text: "N/A",
           onClick: () => openNaDialog(b.itemId, b.title)
         }));
       }
@@ -255,35 +405,86 @@ function buildPhotoEvidenceNode(photoUrl, caption, box) {
 }
 
 function renderChecklist(data, maps) {
-  const items = (data.items || []).filter((it) => it.type !== "Title" && it.type !== "Description");
-  dom.checklistCount.textContent = String(items.length);
+  const allItems = (data.items || []).filter((it) => it.type !== "Title" && it.type !== "Description");
+  dom.checklistCount.textContent = String(allItems.length);
+  dom.checklistFilters.replaceChildren();
   dom.checklistRoot.replaceChildren();
 
-  if (items.length === 0) {
+  if (allItems.length === 0) {
     dom.checklistRoot.append(el("div", { className: "empty-state", text: "No checklist items loaded." }));
     return;
   }
 
-  const sorted = [...items].sort((a, b) => (a.blockIndex ?? 0) - (b.blockIndex ?? 0));
+  let cAction = 0, cFilled = 0, cNa = 0;
+  for (const it of allItems) {
+    const st = maps.resultById.get(it.id)?.status || "missing";
+    if (st === "filled") cFilled++;
+    else if (st === "not_applicable") cNa++;
+    else cAction++;
+  }
+
+  const filterDefs = [
+    ["ALL", `All (${allItems.length})`],
+    ["ACTION", `Needs action (${cAction})`],
+    ["FILLED", `Filled (${cFilled})`],
+    ["NA", `N/A (${cNa})`]
+  ];
+  for (const [key, label] of filterDefs) {
+    dom.checklistFilters.append(
+      el("button", {
+        type: "button",
+        className: `filter-pill${state.checklistFilter === key ? " active" : ""}`,
+        text: label,
+        onClick: () => { state.checklistFilter = key; renderChecklist(state.data, getMaps(state.data)); }
+      })
+    );
+  }
+
+  const filtered = allItems.filter((it) => {
+    const st = maps.resultById.get(it.id)?.status || "missing";
+    if (state.checklistFilter === "ACTION") return st !== "filled" && st !== "not_applicable";
+    if (state.checklistFilter === "FILLED") return st === "filled";
+    if (state.checklistFilter === "NA") return st === "not_applicable";
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    dom.checklistRoot.append(el("div", { className: "empty-state", text: "No items match this filter." }));
+    return;
+  }
+
+  const sorted = [...filtered].sort((a, b) => (a.blockIndex ?? 0) - (b.blockIndex ?? 0));
   const blocks = new Map();
   for (const it of sorted) {
     const bKey = `${it.blockIndex ?? 0}::${it.blockName || "General"}`;
-    if (!blocks.has(bKey)) blocks.set(bKey, { name: it.blockName || "General", segments: new Map() });
+    if (!blocks.has(bKey)) blocks.set(bKey, { key: bKey, name: it.blockName || "General", segments: new Map(), ready: 0, total: 0 });
+    const blk = blocks.get(bKey);
+    blk.total++;
+    const st = maps.resultById.get(it.id)?.status || "missing";
+    if (st === "filled" || st === "not_applicable") blk.ready++;
     const segName = it.segmentName || "Items";
-    const segMap = blocks.get(bKey).segments;
-    if (!segMap.has(segName)) segMap.set(segName, []);
-    segMap.get(segName).push(it);
+    if (!blk.segments.has(segName)) blk.segments.set(segName, []);
+    blk.segments.get(segName).push(it);
+  }
+
+  if (!state.initializedAccordions) {
+    for (const blk of blocks.values()) {
+      if (blk.ready < blk.total || blocks.size <= 2) {
+        state.openAccordions.add(blk.key);
+      }
+    }
+    state.initializedAccordions = true;
   }
 
   const segments = data.segments || [];
   for (const block of blocks.values()) {
-    const blockEl = el("div", { className: "block-group" }, el("h4", { className: "block-heading", text: block.name }));
+    const body = el("div", { className: "block-accordion-body" });
     for (const [segName, segItems] of block.segments.entries()) {
-      blockEl.append(el("div", { className: "segment-heading", text: segName }));
+      body.append(el("div", { className: "segment-heading", text: segName }));
       for (const item of segItems) {
         const res = maps.resultById.get(item.id);
         const status = res ? res.status : "missing";
-        const conf = res && typeof res.confidence === "number" ? `${Math.round(res.confidence * 100)}%` : null;
+        const conf = res && typeof res.confidence === "number" && res.confidence > 0 ? `${Math.round(res.confidence * 100)}%` : null;
 
         if (status === "not_applicable") {
           const quotes = (res && res.evidence || []).filter((e) => e.kind === "quote");
@@ -299,22 +500,16 @@ function renderChecklist(data, maps) {
               onClick: () => selectItem(item.id, true)
             }))
           );
-          const details = el(
+          body.append(el(
             "details",
             { className: "na-details" },
-            el(
-              "summary",
-              {},
-              el("span", { text: item.title }),
-              el("span", { className: "chip chip-not_applicable", text: "N/A" })
-            ),
+            el("summary", {}, el("span", { text: item.title }), el("span", { className: "chip chip-not_applicable", text: "N/A" })),
             naBody
-          );
-          blockEl.append(details);
+          ));
           continue;
         }
 
-        const row = el(
+        body.append(el(
           "button",
           {
             type: "button",
@@ -333,11 +528,29 @@ function renderChecklist(data, maps) {
             )
           ),
           el("div", { className: "item-value", text: summarizeValue(item, res) })
-        );
-        blockEl.append(row);
+        ));
       }
     }
-    dom.checklistRoot.append(blockEl);
+
+    const acc = el(
+      "details",
+      { className: "block-accordion" },
+      el(
+        "summary",
+        {},
+        el("span", { text: block.name }),
+        el("span", { className: "count-pill", text: `${block.ready}/${block.total} ready` })
+      ),
+      body
+    );
+    if (state.openAccordions.has(block.key) || state.checklistFilter !== "ALL") {
+      acc.open = true;
+    }
+    acc.addEventListener("toggle", () => {
+      if (acc.open) state.openAccordions.add(block.key);
+      else state.openAccordions.delete(block.key);
+    });
+    dom.checklistRoot.append(acc);
   }
 }
 
@@ -347,7 +560,7 @@ function renderFlags(data, maps) {
   dom.flagsList.replaceChildren();
 
   if (flags.length === 0) {
-    dom.flagsList.append(el("div", { className: "empty-state", text: "No flags raised." }));
+    dom.flagsList.append(el("div", { className: "empty-state", text: "No risk flags raised yet." }));
     return;
   }
 
@@ -356,11 +569,7 @@ function renderFlags(data, maps) {
     const card = el(
       "div",
       { className: "flag-card" },
-      el(
-        "div",
-        { className: "flag-top" },
-        el("span", { className: `chip chip-${flag.level || "low"}`, text: flag.level || "info" })
-      ),
+      el("div", { className: "flag-top" }, el("span", { className: `chip chip-${flag.level || "low"}`, text: flag.level || "info" })),
       el("p", { className: "flag-text", text: flag.text || "" })
     );
 
@@ -389,22 +598,31 @@ function renderFlags(data, maps) {
   }
 }
 
+function closeMobileDetail() {
+  state.mobileDetailOpen = false;
+  dom.detailPanel.classList.remove("mobile-open");
+  dom.detailPanel.classList.add("mobile-closed");
+  dom.detailBackdrop.classList.add("hidden");
+}
+
 function selectItem(itemId, openMobile = false) {
   state.selectedItemId = itemId;
   state.formDirty = false;
   if (openMobile) state.mobileDetailOpen = true;
+  if (state.activeTab === "proof") setActiveTab("checklist");
   renderAll(true);
 }
 
 function renderDetail(data, maps) {
   dom.detailPanel.classList.toggle("mobile-open", state.mobileDetailOpen);
   dom.detailPanel.classList.toggle("mobile-closed", !state.mobileDetailOpen);
+  dom.detailBackdrop.classList.toggle("hidden", !state.mobileDetailOpen);
   dom.detailContent.replaceChildren();
 
   const item = state.selectedItemId ? maps.itemById.get(state.selectedItemId) : null;
   if (!item) {
     dom.detailContent.className = "empty-state";
-    dom.detailContent.textContent = "Select a checklist item to view evidence or edit its value.";
+    dom.detailContent.textContent = "Tap any checklist item or blocker to inspect evidence or edit its value.";
     return;
   }
 
@@ -418,32 +636,20 @@ function renderDetail(data, maps) {
       "div",
       { className: "detail-header" },
       el("h3", { className: "detail-title", text: item.title }),
-      el("button", {
-        type: "button",
-        className: "btn btn-sm",
-        text: "Close",
-        onClick: () => {
-          state.mobileDetailOpen = false;
-          renderDetail(state.data, getMaps(state.data));
-        }
-      })
+      el("button", { type: "button", className: "btn btn-sm", text: "Close", onClick: closeMobileDetail })
     ),
     el(
       "div",
       { className: "item-badges" },
       el("span", { className: `chip chip-${status}`, text: statusLabel(status) }),
-      res && typeof res.confidence === "number"
+      res && typeof res.confidence === "number" && res.confidence > 0
         ? el("span", { className: "chip chip-conf", text: `Confidence ${Math.round(res.confidence * 100)}%` })
         : null
     )
   );
 
-  if (item.description) {
-    dom.detailContent.append(el("p", { className: "detail-desc", text: item.description }));
-  }
-  if (res && res.note) {
-    dom.detailContent.append(el("div", { className: "detail-note", text: res.note }));
-  }
+  if (item.description) dom.detailContent.append(el("p", { className: "detail-desc", text: item.description }));
+  if (res && res.note) dom.detailContent.append(el("div", { className: "detail-note", text: res.note }));
 
   const quotes = (res && res.evidence || []).filter((e) => e.kind === "quote");
   if (quotes.length > 0) {
@@ -467,15 +673,12 @@ function renderDetail(data, maps) {
     for (const img of attachedImages) {
       if (shownFiles.has(img.file)) continue;
       const ph = maps.photoByFile.get(img.file);
-      if (ph) {
-        const label = partMap.get(img.partId) || ph.file;
-        dom.detailContent.append(buildPhotoEvidenceNode(ph.url, label, null));
-      }
+      if (ph) dom.detailContent.append(buildPhotoEvidenceNode(ph.url, partMap.get(img.partId) || ph.file, null));
     }
   }
 
   const form = el("form", { className: "edit-form" });
-  form.append(el("div", { className: "sub-heading", text: "Edit / Override" }));
+  form.append(el("div", { className: "sub-heading", text: "Edit or override" }));
 
   if (item.type === "Image") {
     const parts = (item.parts && item.parts.length > 0) ? item.parts : [{ id: "", text: item.title }];
@@ -484,10 +687,7 @@ function renderDetail(data, maps) {
       form.append(el(
         "div",
         { className: "image-slot-row" },
-        el("div", {},
-          el("div", { text: part.text || item.title }),
-          el("div", { className: "item-value", text: hasImg ? "Photo attached" : "Missing photo" })
-        ),
+        el("div", {}, el("div", { text: part.text || item.title }), el("div", { className: "item-value", text: hasImg ? "Photo attached" : "Missing photo" })),
         el("button", {
           type: "button",
           className: "btn btn-primary btn-sm",
@@ -499,12 +699,7 @@ function renderDetail(data, maps) {
     form.append(el(
       "div",
       { className: "form-actions" },
-      el("button", {
-        type: "button",
-        className: "btn btn-sm",
-        text: "Mark not applicable",
-        onClick: () => openNaDialog(item.id, item.title)
-      })
+      el("button", { type: "button", className: "btn", text: "Mark N/A", onClick: () => openNaDialog(item.id, item.title) })
     ));
   } else if (item.type === "Radio" || item.type === "Checkbox") {
     const inputType = item.type === "Radio" ? "radio" : "checkbox";
@@ -528,12 +723,7 @@ function renderDetail(data, maps) {
       "div",
       { className: "form-actions" },
       el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
-      el("button", {
-        type: "button",
-        className: "btn",
-        text: "Not applicable",
-        onClick: () => openNaDialog(item.id, item.title)
-      })
+      el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })
     ));
   } else {
     const textarea = el("textarea", {
@@ -552,12 +742,7 @@ function renderDetail(data, maps) {
       "div",
       { className: "form-actions" },
       el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
-      el("button", {
-        type: "button",
-        className: "btn",
-        text: "Not applicable",
-        onClick: () => openNaDialog(item.id, item.title)
-      })
+      el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })
     ));
   }
 
@@ -568,9 +753,9 @@ function renderAll(forceDetail = false) {
   if (!state.data) return;
   const data = state.data;
   const maps = getMaps(data);
-  dom.meetingName.textContent = data.meetingName || "Untitled visit";
+  dom.meetingName.textContent = data.meetingName || "Site visit copilot";
   renderProgress(data.progress, data.running);
-  renderBanner(data);
+  renderGateAndBadges(data, maps);
   renderBlockers(data, maps);
   renderChecklist(data, maps);
   renderFlags(data, maps);
@@ -603,6 +788,7 @@ async function submitOverride(payload) {
       return;
     }
     state.formDirty = false;
+    closeMobileDetail();
     showToast("Saved");
     await fetchState();
     renderAll(true);
@@ -611,14 +797,14 @@ async function submitOverride(payload) {
   }
 }
 
-async function runAnalyze() {
+async function runAnalyze(forceDemo = false) {
   if (state.analyzing) return;
   state.analyzing = true;
   state.analyzeStartMs = Date.now();
   renderProgress({ photosDone: 0, photosTotal: 0, transcriptDone: false }, true);
 
   try {
-    const useDemo = !state.hasCustomUpload;
+    const useDemo = forceDemo || !state.hasCustomUpload;
     const res = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -779,7 +965,200 @@ function openNaDialog(itemId, title) {
   dom.naReasonInput.focus();
 }
 
-dom.analyzeBtn.addEventListener("click", runAnalyze);
+function encodeWav16k(chunks, inputSampleRate) {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buf);
+  const writeStr = (pos, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + outLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+let recorderState = null;
+
+async function speakBlockers() {
+  dom.speakBlockersBtn.disabled = true;
+  dom.speakBlockersBtn.textContent = "Speaking...";
+  try {
+    const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Could not speak blockers");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => URL.revokeObjectURL(url);
+    await audio.play();
+  } catch {
+    showToast("Voice playback failed");
+  } finally {
+    dom.speakBlockersBtn.disabled = false;
+    dom.speakBlockersBtn.textContent = "Speak blockers";
+  }
+}
+
+async function toggleVoiceNote() {
+  if (recorderState) {
+    const rec = recorderState;
+    recorderState = null;
+    dom.voiceNoteBtn.classList.remove("recording");
+    rec.processor.disconnect();
+    rec.source.disconnect();
+    rec.stream.getTracks().forEach((t) => t.stop());
+    const sampleRate = rec.ctx.sampleRate;
+    await rec.ctx.close().catch(() => {});
+
+    dom.voiceNoteBtn.disabled = true;
+    dom.voiceNoteBtn.textContent = "Transcribing...";
+    try {
+      const wav = encodeWav16k(rec.chunks, sampleRate);
+      const res = await fetch("/api/voice/note", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Voice note failed");
+      } else {
+        showToast(`Voice note added: "${String(body.text || "").slice(0, 60)}"`);
+        if (body.state) {
+          state.data = body.state;
+          renderAll(true);
+        } else {
+          await fetchState();
+        }
+      }
+    } catch {
+      showToast("Network error sending voice note");
+    } finally {
+      dom.voiceNoteBtn.disabled = false;
+      dom.voiceNoteBtn.textContent = "Voice note";
+    }
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    processor.onaudioprocess = (ev) => {
+      chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+    };
+    source.connect(processor);
+    processor.connect(ctx.destination);
+    recorderState = { stream, ctx, source, processor, chunks };
+    dom.voiceNoteBtn.classList.add("recording");
+    dom.voiceNoteBtn.textContent = "Stop & apply";
+    showToast("Recording voice note...");
+  } catch {
+    showToast("Microphone access denied or unavailable");
+  }
+}
+
+async function loadProofBoard() {
+  try {
+    const res = await fetch("/api/proof-board", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const visits = data.visits || [];
+    dom.proofBoardCount.textContent = String(visits.length);
+    setBadge(dom.badgeProofDesktop, dom.badgeProofMobile, String(visits.length), null);
+    dom.proofBoardRoot.replaceChildren();
+    if (visits.length === 0) {
+      dom.proofBoardRoot.className = "empty-state";
+      dom.proofBoardRoot.textContent = "Run eval/proof-board.ts to generate the 4-visit benchmark.";
+      return;
+    }
+    dom.proofBoardRoot.className = "proof-grid";
+    for (const v of visits) {
+      const checksEl = el("div", { className: "proof-checks" });
+      for (const c of v.checks || []) {
+        checksEl.append(
+          el("span", {
+            className: `chip ${c.passed ? "chip-filled" : "chip-missing"}`,
+            text: `${c.passed ? "PASS" : "MISS"}: ${c.name}`
+          })
+        );
+      }
+      const limitsEl =
+        v.honestFailures && v.honestFailures.length > 0
+          ? el("div", { className: "proof-limits", text: `Honest limits: ${v.honestFailures.join(" | ")}` })
+          : el("div", { className: "proof-limits proof-clean", text: "No misses on this visit." });
+
+      dom.proofBoardRoot.append(
+        el(
+          "div",
+          { className: "proof-card" },
+          el("div", { className: "proof-title", text: v.name }),
+          el(
+            "div",
+            { className: "proof-metrics" },
+            `Pipeline: ${v.pipelineChoiceScore} choices, ${v.pipelineTrapScore} traps (${v.pipelineSeconds}s, ${v.pipelineBlockers} blockers) | Plain prompt: ${v.baselineChoiceScore} choices, ${v.baselineTrapScore} traps (${v.baselineSeconds}s, no quotes/photos)`
+          ),
+          checksEl,
+          limitsEl
+        )
+      );
+    }
+  } catch {
+    // Ignore proof board load failure
+  }
+}
+
+// Navigation listeners
+document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
+  btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+});
+
+dom.detailBackdrop.addEventListener("click", closeMobileDetail);
+dom.uploadModalBtn.addEventListener("click", () => dom.uploadDialog.showModal());
+dom.uploadCloseBtn.addEventListener("click", () => dom.uploadDialog.close());
+dom.onboardingUploadBtn.addEventListener("click", () => dom.uploadDialog.showModal());
+dom.runSampleBtn.addEventListener("click", () => {
+  state.hasCustomUpload = false;
+  runAnalyze(true);
+});
+dom.uploadAnalyzeBtn.addEventListener("click", () => {
+  dom.uploadDialog.close();
+  runAnalyze(false);
+});
+dom.analyzeBtn.addEventListener("click", () => runAnalyze(false));
+dom.speakBlockersBtn.addEventListener("click", speakBlockers);
+dom.voiceNoteBtn.addEventListener("click", toggleVoiceNote);
 
 dom.transcriptInput.addEventListener("change", async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -835,183 +1214,7 @@ dom.naForm.addEventListener("submit", async (e) => {
   await submitOverride({ itemId: state.naItemId, notApplicableReason: reason });
 });
 
-function encodeWav16k(chunks, inputSampleRate) {
-  let totalLen = 0;
-  for (const c of chunks) totalLen += c.length;
-  const merged = new Float32Array(totalLen);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-  const targetRate = 16000;
-  const ratio = inputSampleRate / targetRate;
-  const outLen = Math.max(1, Math.floor(merged.length / ratio));
-  const buf = new ArrayBuffer(44 + outLen * 2);
-  const view = new DataView(buf);
-  const writeStr = (pos, s) => {
-    for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + outLen * 2, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, targetRate, true);
-  view.setUint32(28, targetRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, outLen * 2, true);
-  for (let i = 0; i < outLen; i++) {
-    const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
-    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-  }
-  return new Blob([buf], { type: "audio/wav" });
-}
-
-let recorderState = null;
-
-async function speakBlockers() {
-  if (!dom.speakBlockersBtn) return;
-  dom.speakBlockersBtn.disabled = true;
-  dom.speakBlockersBtn.textContent = "Speaking...";
-  try {
-    const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      showToast(err.error || "Could not speak blockers");
-      return;
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    audio.onended = () => URL.revokeObjectURL(url);
-    await audio.play();
-  } catch {
-    showToast("Voice playback failed");
-  } finally {
-    dom.speakBlockersBtn.disabled = false;
-    dom.speakBlockersBtn.textContent = "Speak blockers";
-  }
-}
-
-async function toggleVoiceNote() {
-  if (!dom.voiceNoteBtn) return;
-  if (recorderState) {
-    const rec = recorderState;
-    recorderState = null;
-    rec.processor.disconnect();
-    rec.source.disconnect();
-    rec.stream.getTracks().forEach((t) => t.stop());
-    const sampleRate = rec.ctx.sampleRate;
-    await rec.ctx.close().catch(() => {});
-
-    dom.voiceNoteBtn.disabled = true;
-    dom.voiceNoteBtn.textContent = "Transcribing...";
-    try {
-      const wav = encodeWav16k(rec.chunks, sampleRate);
-      const res = await fetch("/api/voice/note", {
-        method: "POST",
-        headers: { "Content-Type": "audio/wav" },
-        body: wav
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(body.error || "Voice note failed");
-      } else {
-        showToast(`Voice note added: "${String(body.text || "").slice(0, 60)}"`);
-        if (body.state) {
-          state.data = body.state;
-          renderAll(true);
-        } else {
-          await fetchState();
-        }
-      }
-    } catch {
-      showToast("Network error sending voice note");
-    } finally {
-      dom.voiceNoteBtn.disabled = false;
-      dom.voiceNoteBtn.textContent = "Record voice note";
-    }
-    return;
-  }
-
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioCtx();
-    const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    const chunks = [];
-    processor.onaudioprocess = (ev) => {
-      chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
-    };
-    source.connect(processor);
-    processor.connect(ctx.destination);
-    recorderState = { stream, ctx, source, processor, chunks };
-    dom.voiceNoteBtn.textContent = "Stop & apply note";
-    showToast("Recording voice note...");
-  } catch {
-    showToast("Microphone access denied or unavailable");
-  }
-}
-
-async function loadProofBoard() {
-  if (!dom.proofBoardRoot) return;
-  try {
-    const res = await fetch("/api/proof-board", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    const visits = data.visits || [];
-    dom.proofBoardCount.textContent = String(visits.length);
-    dom.proofBoardRoot.replaceChildren();
-    if (visits.length === 0) {
-      dom.proofBoardRoot.className = "empty-state";
-      dom.proofBoardRoot.textContent = "Run eval/proof-board.ts to generate the 4-visit benchmark.";
-      return;
-    }
-    dom.proofBoardRoot.className = "proof-grid";
-    for (const v of visits) {
-      const checksEl = el("div", { className: "proof-checks" });
-      for (const c of v.checks || []) {
-        checksEl.append(
-          el("span", {
-            className: `chip ${c.passed ? "chip-filled" : "chip-missing"}`,
-            text: `${c.passed ? "PASS" : "MISS"}: ${c.name}`
-          })
-        );
-      }
-      const limitsEl =
-        v.honestFailures && v.honestFailures.length > 0
-          ? el("div", { className: "proof-limits", text: `Honest limits: ${v.honestFailures.join(" | ")}` })
-          : el("div", { className: "proof-limits proof-clean", text: "No misses on this visit." });
-
-      dom.proofBoardRoot.append(
-        el(
-          "div",
-          { className: "proof-card" },
-          el("div", { className: "proof-title", text: v.name }),
-          el(
-            "div",
-            { className: "proof-metrics" },
-            `Pipeline: ${v.pipelineChoiceScore} choices, ${v.pipelineTrapScore} traps (${v.pipelineSeconds}s, ${v.pipelineBlockers} blockers) | Plain prompt: ${v.baselineChoiceScore} choices, ${v.baselineTrapScore} traps (${v.baselineSeconds}s, no quotes/photos)`
-          ),
-          checksEl,
-          limitsEl
-        )
-      );
-    }
-  } catch {
-    // Ignore proof board load failure
-  }
-}
-
-if (dom.speakBlockersBtn) dom.speakBlockersBtn.addEventListener("click", speakBlockers);
-if (dom.voiceNoteBtn) dom.voiceNoteBtn.addEventListener("click", toggleVoiceNote);
-
+setActiveTab("gate");
 fetchState();
 loadProofBoard();
 setInterval(fetchState, 3000);
