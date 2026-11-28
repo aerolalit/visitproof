@@ -774,7 +774,11 @@ export function createServer(options: ServerOptions = {}): http.Server {
                 ? "text/javascript; charset=utf-8"
                 : ext === ".css"
                   ? "text/css; charset=utf-8"
-                  : "application/octet-stream";
+                  : ext === ".woff2"
+                    ? "font/woff2"
+                    : ext === ".woff"
+                      ? "font/woff"
+                      : "application/octet-stream";
             res.writeHead(200, {
               ...SECURITY_HEADERS,
               "Content-Type": contentType,
