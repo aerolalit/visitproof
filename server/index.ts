@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import type { Candidate, Flag, PhotoAnalysis, Transcript } from "../shared/types.ts";
 import { generateJson } from "./gemini.ts";
+import { buildBlockerSpeechText, synthesizeSpeechWav, transcribeAudioWav } from "./gradium.ts";
 import { analyzePhotos } from "./photos.ts";
 import { analyzeTranscript } from "./transcript.ts";
 import {
@@ -441,6 +442,56 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       if (method === "GET" && url.pathname === "/api/state") {
         sendJson(res, 200, state.toPublicState());
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/proof-board") {
+        const summaryPath = resolve("eval/proof-board-summary.json");
+        if (!existsSync(summaryPath)) {
+          sendJson(res, 200, { visits: [] });
+          return;
+        }
+        const raw = await readFile(summaryPath, "utf8");
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(raw);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/voice/speak-blockers") {
+        const speechText = buildBlockerSpeechText(state.blockers);
+        const wav = await synthesizeSpeechWav(speechText);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "Content-Type": "audio/wav",
+          "Cache-Control": "no-store",
+        });
+        res.end(wav);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/voice/note") {
+        const buf = await readBody(req, MAX_UPLOAD_BYTES);
+        const rawCt = (req.headers["content-type"] ?? "audio/wav").split(";")[0].trim().toLowerCase();
+        const ct: "audio/wav" | "audio/ogg" | "audio/opus" =
+          rawCt === "audio/ogg" ? "audio/ogg" : rawCt === "audio/opus" ? "audio/opus" : "audio/wav";
+        const noteText = await transcribeAudioWav(buf, ct, "en");
+        if (!noteText) {
+          throw new HttpError(400, "No speech detected in voice note");
+        }
+        const updatedTranscript = await state.appendVoiceNote(noteText);
+        const tStart = performance.now();
+        const tOut = await analyzeTranscript(state.items, updatedTranscript);
+        await state.setAnalysisResults({
+          transcriptCandidates: tOut.candidates,
+          transcriptFlags: tOut.flags,
+          photoAnalyses: state.photoAnalyses,
+          timings: { ...state.timings, voiceNote: secondsSince(tStart) },
+        });
+        sendJson(res, 200, { ok: true, text: noteText, state: state.toPublicState() });
         return;
       }
 

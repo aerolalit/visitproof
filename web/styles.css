@@ -218,6 +218,70 @@ body {
   opacity: 0.92;
 }
 
+.gate-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-banner {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+.btn-banner:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.proof-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proof-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.proof-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+}
+
+.proof-metrics {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.proof-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.proof-limits {
+  font-size: 0.8rem;
+  color: #991b1b;
+}
+
+.proof-limits.proof-clean {
+  color: var(--green);
+}
+
 .workspace {
   display: grid;
   grid-template-columns: 1fr;

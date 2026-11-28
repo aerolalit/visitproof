@@ -36,7 +36,13 @@
           <div class="gate-kicker">Can I leave?</div>
           <h2 id="gateHeadline" class="gate-headline">Checking visit...</h2>
         </div>
-        <div id="gateMeta" class="gate-meta"></div>
+        <div class="gate-right">
+          <div id="gateMeta" class="gate-meta"></div>
+          <div class="voice-actions">
+            <button id="speakBlockersBtn" class="btn btn-sm btn-banner" type="button">Speak blockers</button>
+            <button id="voiceNoteBtn" class="btn btn-sm btn-banner" type="button">Record voice note</button>
+          </div>
+        </div>
       </section>
 
       <div class="workspace">
@@ -63,6 +69,14 @@
               <span id="flagsCount" class="count-pill">0</span>
             </h3>
             <div id="flagsList"></div>
+          </section>
+
+          <section id="proofBoardSection" class="section-card">
+            <h3 class="section-title">
+              <span>Proof Board (4-visit eval)</span>
+              <span id="proofBoardCount" class="count-pill">0</span>
+            </h3>
+            <div id="proofBoardRoot" class="empty-state">Loading benchmark results...</div>
           </section>
         </div>
 

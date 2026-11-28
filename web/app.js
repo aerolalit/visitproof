@@ -38,12 +38,16 @@ const dom = {
   gateBanner: document.getElementById("gateBanner"),
   gateHeadline: document.getElementById("gateHeadline"),
   gateMeta: document.getElementById("gateMeta"),
+  speakBlockersBtn: document.getElementById("speakBlockersBtn"),
+  voiceNoteBtn: document.getElementById("voiceNoteBtn"),
   blockersCount: document.getElementById("blockersCount"),
   blockersList: document.getElementById("blockersList"),
   checklistCount: document.getElementById("checklistCount"),
   checklistRoot: document.getElementById("checklistRoot"),
   flagsCount: document.getElementById("flagsCount"),
   flagsList: document.getElementById("flagsList"),
+  proofBoardCount: document.getElementById("proofBoardCount"),
+  proofBoardRoot: document.getElementById("proofBoardRoot"),
   detailPanel: document.getElementById("detailPanel"),
   detailContent: document.getElementById("detailContent"),
   qrDialog: document.getElementById("qrDialog"),
@@ -831,5 +835,183 @@ dom.naForm.addEventListener("submit", async (e) => {
   await submitOverride({ itemId: state.naItemId, notApplicableReason: reason });
 });
 
+function encodeWav16k(chunks, inputSampleRate) {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buf);
+  const writeStr = (pos, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + outLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+let recorderState = null;
+
+async function speakBlockers() {
+  if (!dom.speakBlockersBtn) return;
+  dom.speakBlockersBtn.disabled = true;
+  dom.speakBlockersBtn.textContent = "Speaking...";
+  try {
+    const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Could not speak blockers");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => URL.revokeObjectURL(url);
+    await audio.play();
+  } catch {
+    showToast("Voice playback failed");
+  } finally {
+    dom.speakBlockersBtn.disabled = false;
+    dom.speakBlockersBtn.textContent = "Speak blockers";
+  }
+}
+
+async function toggleVoiceNote() {
+  if (!dom.voiceNoteBtn) return;
+  if (recorderState) {
+    const rec = recorderState;
+    recorderState = null;
+    rec.processor.disconnect();
+    rec.source.disconnect();
+    rec.stream.getTracks().forEach((t) => t.stop());
+    const sampleRate = rec.ctx.sampleRate;
+    await rec.ctx.close().catch(() => {});
+
+    dom.voiceNoteBtn.disabled = true;
+    dom.voiceNoteBtn.textContent = "Transcribing...";
+    try {
+      const wav = encodeWav16k(rec.chunks, sampleRate);
+      const res = await fetch("/api/voice/note", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Voice note failed");
+      } else {
+        showToast(`Voice note added: "${String(body.text || "").slice(0, 60)}"`);
+        if (body.state) {
+          state.data = body.state;
+          renderAll(true);
+        } else {
+          await fetchState();
+        }
+      }
+    } catch {
+      showToast("Network error sending voice note");
+    } finally {
+      dom.voiceNoteBtn.disabled = false;
+      dom.voiceNoteBtn.textContent = "Record voice note";
+    }
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    processor.onaudioprocess = (ev) => {
+      chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+    };
+    source.connect(processor);
+    processor.connect(ctx.destination);
+    recorderState = { stream, ctx, source, processor, chunks };
+    dom.voiceNoteBtn.textContent = "Stop & apply note";
+    showToast("Recording voice note...");
+  } catch {
+    showToast("Microphone access denied or unavailable");
+  }
+}
+
+async function loadProofBoard() {
+  if (!dom.proofBoardRoot) return;
+  try {
+    const res = await fetch("/api/proof-board", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const visits = data.visits || [];
+    dom.proofBoardCount.textContent = String(visits.length);
+    dom.proofBoardRoot.replaceChildren();
+    if (visits.length === 0) {
+      dom.proofBoardRoot.className = "empty-state";
+      dom.proofBoardRoot.textContent = "Run eval/proof-board.ts to generate the 4-visit benchmark.";
+      return;
+    }
+    dom.proofBoardRoot.className = "proof-grid";
+    for (const v of visits) {
+      const checksEl = el("div", { className: "proof-checks" });
+      for (const c of v.checks || []) {
+        checksEl.append(
+          el("span", {
+            className: `chip ${c.passed ? "chip-filled" : "chip-missing"}`,
+            text: `${c.passed ? "PASS" : "MISS"}: ${c.name}`
+          })
+        );
+      }
+      const limitsEl =
+        v.honestFailures && v.honestFailures.length > 0
+          ? el("div", { className: "proof-limits", text: `Honest limits: ${v.honestFailures.join(" | ")}` })
+          : el("div", { className: "proof-limits proof-clean", text: "No misses on this visit." });
+
+      dom.proofBoardRoot.append(
+        el(
+          "div",
+          { className: "proof-card" },
+          el("div", { className: "proof-title", text: v.name }),
+          el(
+            "div",
+            { className: "proof-metrics" },
+            `Pipeline: ${v.pipelineChoiceScore} choices, ${v.pipelineTrapScore} traps (${v.pipelineSeconds}s, ${v.pipelineBlockers} blockers) | Plain prompt: ${v.baselineChoiceScore} choices, ${v.baselineTrapScore} traps (${v.baselineSeconds}s, no quotes/photos)`
+          ),
+          checksEl,
+          limitsEl
+        )
+      );
+    }
+  } catch {
+    // Ignore proof board load failure
+  }
+}
+
+if (dom.speakBlockersBtn) dom.speakBlockersBtn.addEventListener("click", speakBlockers);
+if (dom.voiceNoteBtn) dom.voiceNoteBtn.addEventListener("click", toggleVoiceNote);
+
 fetchState();
+loadProofBoard();
 setInterval(fetchState, 3000);

@@ -163,6 +163,22 @@ export class VisitState {
     await this.persist();
   }
 
+  async appendVoiceNote(text: string): Promise<Transcript> {
+    const existing = this.transcript ?? { meetingName: "Site visit", segments: [] };
+    const lastTime =
+      existing.segments.length > 0 ? existing.segments[existing.segments.length - 1].timeSeconds : 0;
+    const next: Transcript = {
+      meetingName: existing.meetingName,
+      segments: [
+        ...existing.segments,
+        { timeSeconds: Math.round(lastTime) + 5, speaker: "Consultant (voice note)", text },
+      ],
+    };
+    this.transcript = next;
+    await this.persist();
+    return next;
+  }
+
   async addPhoto(photo: StoredPhoto): Promise<void> {
     this.photos.push(photo);
     this.photoById.set(photo.id, photo);
