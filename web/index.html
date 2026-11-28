@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VisitProof</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand-group">
+        <h1 class="brand">VisitProof</h1>
+        <span id="meetingName" class="meeting-name">Loading visit...</span>
+      </div>
+      <div class="header-actions">
+        <label class="btn file-btn">
+          <span>Add transcript</span>
+          <input id="transcriptInput" type="file" accept=".json,application/json">
+        </label>
+        <label class="btn file-btn">
+          <span>Add photos</span>
+          <input id="photosInput" type="file" accept="image/jpeg,image/png,image/*" multiple>
+        </label>
+        <button id="analyzeBtn" class="btn btn-primary" type="button">Analyze visit</button>
+      </div>
+    </header>
+
+    <div id="progressBar" class="progress-bar-wrap hidden" role="status" aria-live="polite">
+      <span id="progressText">Analyzing...</span>
+      <span id="progressTimer">0.0s</span>
+    </div>
+
+    <main class="container">
+      <section id="gateBanner" class="gate-banner gate-red" aria-live="polite">
+        <div>
+          <div class="gate-kicker">Can I leave?</div>
+          <h2 id="gateHeadline" class="gate-headline">Checking visit...</h2>
+        </div>
+        <div id="gateMeta" class="gate-meta"></div>
+      </section>
+
+      <div class="workspace">
+        <div class="left-col">
+          <section id="blockersSection" class="section-card">
+            <h3 class="section-title">
+              <span>Blockers</span>
+              <span id="blockersCount" class="count-pill">0</span>
+            </h3>
+            <div id="blockersList"></div>
+          </section>
+
+          <section class="section-card">
+            <h3 class="section-title">
+              <span>Checklist</span>
+              <span id="checklistCount" class="count-pill">0</span>
+            </h3>
+            <div id="checklistRoot"></div>
+          </section>
+
+          <section class="section-card">
+            <h3 class="section-title">
+              <span>Flags</span>
+              <span id="flagsCount" class="count-pill">0</span>
+            </h3>
+            <div id="flagsList"></div>
+          </section>
+        </div>
+
+        <aside id="detailPanel" class="detail-panel mobile-closed" aria-label="Item evidence and edit">
+          <div id="detailContent" class="empty-state">Select a checklist item to view evidence or edit its value.</div>
+        </aside>
+      </div>
+    </main>
+
+    <dialog id="qrDialog" class="modal">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h3 id="qrTitle" class="modal-title">Take photo</h3>
+          <button id="qrCloseBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <div id="qrBody" class="qr-wrap"></div>
+        <label class="btn btn-primary file-btn">
+          <span>Upload photo from this device</span>
+          <input id="qrFallbackInput" type="file" accept="image/*" capture="environment">
+        </label>
+        <div id="qrUploadStatus" class="empty-state hidden"></div>
+      </div>
+    </dialog>
+
+    <dialog id="naDialog" class="modal">
+      <form id="naForm" class="modal-inner" method="dialog">
+        <div class="modal-header">
+          <h3 id="naTitle" class="modal-title">Mark not applicable</h3>
+          <button id="naCancelBtn" class="btn btn-sm" type="button">Cancel</button>
+        </div>
+        <label for="naReasonInput">Reason (required)</label>
+        <textarea id="naReasonInput" class="text-input" rows="3" required placeholder="Why does this item not apply?"></textarea>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,831 @@
+const el = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null) continue;
+    if (k === "className") node.className = v;
+    else if (k === "text") node.textContent = String(v);
+    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
+    else node.setAttribute(k, String(v));
+  }
+  for (const c of children) {
+    if (c === undefined || c === null || c === false) continue;
+    node.append(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return node;
+};
+
+const state = {
+  data: null,
+  selectedItemId: null,
+  mobileDetailOpen: false,
+  hasCustomUpload: false,
+  analyzing: false,
+  analyzeStartMs: 0,
+  timerId: null,
+  activeCaptureToken: null,
+  naItemId: null,
+  formDirty: false
+};
+
+const dom = {
+  meetingName: document.getElementById("meetingName"),
+  transcriptInput: document.getElementById("transcriptInput"),
+  photosInput: document.getElementById("photosInput"),
+  analyzeBtn: document.getElementById("analyzeBtn"),
+  progressBar: document.getElementById("progressBar"),
+  progressText: document.getElementById("progressText"),
+  progressTimer: document.getElementById("progressTimer"),
+  gateBanner: document.getElementById("gateBanner"),
+  gateHeadline: document.getElementById("gateHeadline"),
+  gateMeta: document.getElementById("gateMeta"),
+  blockersCount: document.getElementById("blockersCount"),
+  blockersList: document.getElementById("blockersList"),
+  checklistCount: document.getElementById("checklistCount"),
+  checklistRoot: document.getElementById("checklistRoot"),
+  flagsCount: document.getElementById("flagsCount"),
+  flagsList: document.getElementById("flagsList"),
+  detailPanel: document.getElementById("detailPanel"),
+  detailContent: document.getElementById("detailContent"),
+  qrDialog: document.getElementById("qrDialog"),
+  qrTitle: document.getElementById("qrTitle"),
+  qrBody: document.getElementById("qrBody"),
+  qrCloseBtn: document.getElementById("qrCloseBtn"),
+  qrFallbackInput: document.getElementById("qrFallbackInput"),
+  qrUploadStatus: document.getElementById("qrUploadStatus"),
+  naDialog: document.getElementById("naDialog"),
+  naForm: document.getElementById("naForm"),
+  naTitle: document.getElementById("naTitle"),
+  naReasonInput: document.getElementById("naReasonInput"),
+  naCancelBtn: document.getElementById("naCancelBtn"),
+  toast: document.getElementById("toast")
+};
+
+let toastTimer = null;
+function showToast(msg) {
+  dom.toast.textContent = msg;
+  dom.toast.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => dom.toast.classList.add("hidden"), 3200);
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function statusLabel(status) {
+  const map = {
+    filled: "Filled",
+    missing: "Missing",
+    conflict: "Conflict",
+    needs_human: "Needs human",
+    not_applicable: "N/A"
+  };
+  return map[status] || status || "Missing";
+}
+
+function getMaps(data) {
+  const itemById = new Map((data.items || []).map((it) => [it.id, it]));
+  const resultById = new Map((data.results || []).map((r) => [r.itemId, r]));
+  const photoByFile = new Map((data.photos || []).map((p) => [p.file, p]));
+  return { itemById, resultById, photoByFile };
+}
+
+function summarizeValue(item, res) {
+  if (!res) return "Not analyzed yet";
+  if (res.status === "not_applicable") return res.note || "Not applicable";
+  if (item.type === "Image") {
+    const count = (res.images || []).length;
+    const total = (item.parts || []).length;
+    if (count === 0) return "No photos attached";
+    return total > 0 ? `${count} of ${total} photo slot(s) filled` : `${count} photo(s) attached`;
+  }
+  if (res.partIds && res.partIds.length > 0) {
+    const partMap = new Map((item.parts || []).map((p) => [p.id, p.text]));
+    return res.partIds.map((id) => partMap.get(id) || id).join(", ");
+  }
+  if (res.text) return res.text;
+  return res.note || "No value";
+}
+
+function renderProgress(progress, running) {
+  if (running || state.analyzing) {
+    dom.progressBar.classList.remove("hidden");
+    const p = progress || { photosDone: 0, photosTotal: 0, transcriptDone: false };
+    const tState = p.transcriptDone ? "Transcript done" : "Analyzing transcript";
+    dom.progressText.textContent = `Photos ${p.photosDone} of ${p.photosTotal} · ${tState}`;
+    dom.analyzeBtn.disabled = true;
+    if (!state.timerId) {
+      state.analyzeStartMs = state.analyzeStartMs || Date.now();
+      state.timerId = setInterval(() => {
+        const elapsed = ((Date.now() - state.analyzeStartMs) / 1000).toFixed(1);
+        dom.progressTimer.textContent = `${elapsed}s`;
+      }, 100);
+    }
+  } else {
+    dom.progressBar.classList.add("hidden");
+    dom.analyzeBtn.disabled = false;
+    if (state.timerId) {
+      clearInterval(state.timerId);
+      state.timerId = null;
+    }
+    state.analyzeStartMs = 0;
+  }
+}
+
+function renderBanner(data) {
+  const blockers = data.blockers || [];
+  const n = blockers.length;
+  dom.gateBanner.classList.toggle("gate-red", n > 0);
+  dom.gateBanner.classList.toggle("gate-green", n === 0);
+  dom.gateHeadline.textContent = n > 0
+    ? `Do not leave yet: ${n} blocker${n === 1 ? "" : "s"}`
+    : "Safe to leave";
+  const photoCount = (data.photos || []).length;
+  const segCount = (data.segments || []).length;
+  dom.gateMeta.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"}`;
+}
+
+function renderBlockers(data, maps) {
+  const blockers = data.blockers || [];
+  dom.blockersCount.textContent = String(blockers.length);
+  dom.blockersList.replaceChildren();
+
+  if (blockers.length === 0) {
+    dom.blockersList.append(el("div", { className: "empty-state", text: "No blockers remaining. You are clear to leave." }));
+    return;
+  }
+
+  const byOwner = new Map();
+  for (const b of blockers) {
+    const owner = b.owner || "Unassigned";
+    if (!byOwner.has(owner)) byOwner.set(owner, []);
+    byOwner.get(owner).push(b);
+  }
+
+  for (const [owner, list] of byOwner.entries()) {
+    const group = el("div", { className: "owner-group" }, el("h4", { className: "owner-heading", text: `${owner} (${list.length})` }));
+    for (const b of list) {
+      const item = maps.itemById.get(b.itemId);
+      const isPhoto = b.kind === "photo" || (item && item.type === "Image");
+      const actions = el("div", { className: "blocker-actions" });
+
+      if (isPhoto) {
+        actions.append(el("button", {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          text: "Take photo",
+          onClick: () => openQrDialog(b.itemId, b.partId, b.title)
+        }));
+      }
+      actions.append(el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Answer",
+        onClick: () => selectItem(b.itemId, true)
+      }));
+      if (b.itemId) {
+        actions.append(el("button", {
+          type: "button",
+          className: "btn btn-sm",
+          text: "Not applicable",
+          onClick: () => openNaDialog(b.itemId, b.title)
+        }));
+      }
+
+      group.append(el(
+        "div",
+        { className: "blocker-card" },
+        el(
+          "div",
+          { className: "blocker-top" },
+          el("div", { className: "blocker-title", text: b.title || b.itemId }),
+          el("span", { className: `chip chip-${b.kind === "conflict" ? "conflict" : "missing"}`, text: b.kind || "blocker" })
+        ),
+        el("div", { className: "blocker-reason", text: b.reason || "Required before leaving" }),
+        actions
+      ));
+    }
+    dom.blockersList.append(group);
+  }
+}
+
+function buildQuoteNode(ev, segments) {
+  const seg = typeof ev.segmentIndex === "number" ? segments[ev.segmentIndex] : null;
+  const speaker = seg && seg.speaker ? seg.speaker : "Speaker";
+  return el(
+    "div",
+    { className: "quote-card" },
+    el("div", { className: "quote-meta", text: `${formatTime(ev.timeSeconds)} · ${speaker}` }),
+    el("div", { text: ev.quote || "" })
+  );
+}
+
+function buildPhotoEvidenceNode(photoUrl, caption, box) {
+  const wrap = el("div", { className: "photo-box-wrap" });
+  wrap.append(el("img", { src: photoUrl, alt: caption || "Visit photo", loading: "lazy" }));
+  if (Array.isArray(box) && box.length === 4) {
+    const [ymin, xmin, ymax, xmax] = box.map((v) => Math.max(0, Math.min(1000, Number(v) || 0)));
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 1000 1000");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("class", "photo-overlay");
+    const rect = document.createElementNS(svgNS, "rect");
+    rect.setAttribute("x", String(xmin));
+    rect.setAttribute("y", String(ymin));
+    rect.setAttribute("width", String(Math.max(0, xmax - xmin)));
+    rect.setAttribute("height", String(Math.max(0, ymax - ymin)));
+    svg.append(rect);
+    wrap.append(svg);
+  }
+  const card = el("div", { className: "photo-evidence-card" }, wrap);
+  if (caption) card.append(el("div", { className: "photo-caption", text: caption }));
+  return card;
+}
+
+function renderChecklist(data, maps) {
+  const items = (data.items || []).filter((it) => it.type !== "Title" && it.type !== "Description");
+  dom.checklistCount.textContent = String(items.length);
+  dom.checklistRoot.replaceChildren();
+
+  if (items.length === 0) {
+    dom.checklistRoot.append(el("div", { className: "empty-state", text: "No checklist items loaded." }));
+    return;
+  }
+
+  const sorted = [...items].sort((a, b) => (a.blockIndex ?? 0) - (b.blockIndex ?? 0));
+  const blocks = new Map();
+  for (const it of sorted) {
+    const bKey = `${it.blockIndex ?? 0}::${it.blockName || "General"}`;
+    if (!blocks.has(bKey)) blocks.set(bKey, { name: it.blockName || "General", segments: new Map() });
+    const segName = it.segmentName || "Items";
+    const segMap = blocks.get(bKey).segments;
+    if (!segMap.has(segName)) segMap.set(segName, []);
+    segMap.get(segName).push(it);
+  }
+
+  const segments = data.segments || [];
+  for (const block of blocks.values()) {
+    const blockEl = el("div", { className: "block-group" }, el("h4", { className: "block-heading", text: block.name }));
+    for (const [segName, segItems] of block.segments.entries()) {
+      blockEl.append(el("div", { className: "segment-heading", text: segName }));
+      for (const item of segItems) {
+        const res = maps.resultById.get(item.id);
+        const status = res ? res.status : "missing";
+        const conf = res && typeof res.confidence === "number" ? `${Math.round(res.confidence * 100)}%` : null;
+
+        if (status === "not_applicable") {
+          const quotes = (res && res.evidence || []).filter((e) => e.kind === "quote");
+          const naBody = el(
+            "div",
+            { className: "na-body" },
+            el("div", { text: res.note || "Marked not applicable" }),
+            ...quotes.map((q) => buildQuoteNode(q, segments)),
+            el("div", {}, el("button", {
+              type: "button",
+              className: "btn btn-sm",
+              text: "Inspect / edit",
+              onClick: () => selectItem(item.id, true)
+            }))
+          );
+          const details = el(
+            "details",
+            { className: "na-details" },
+            el(
+              "summary",
+              {},
+              el("span", { text: item.title }),
+              el("span", { className: "chip chip-not_applicable", text: "N/A" })
+            ),
+            naBody
+          );
+          blockEl.append(details);
+          continue;
+        }
+
+        const row = el(
+          "button",
+          {
+            type: "button",
+            className: `item-row${state.selectedItemId === item.id ? " selected" : ""}`,
+            onClick: () => selectItem(item.id, true)
+          },
+          el(
+            "div",
+            { className: "item-row-top" },
+            el("span", { className: "item-title", text: item.title }),
+            el(
+              "div",
+              { className: "item-badges" },
+              conf ? el("span", { className: "chip chip-conf", text: conf }) : null,
+              el("span", { className: `chip chip-${status}`, text: statusLabel(status) })
+            )
+          ),
+          el("div", { className: "item-value", text: summarizeValue(item, res) })
+        );
+        blockEl.append(row);
+      }
+    }
+    dom.checklistRoot.append(blockEl);
+  }
+}
+
+function renderFlags(data, maps) {
+  const flags = data.flags || [];
+  dom.flagsCount.textContent = String(flags.length);
+  dom.flagsList.replaceChildren();
+
+  if (flags.length === 0) {
+    dom.flagsList.append(el("div", { className: "empty-state", text: "No flags raised." }));
+    return;
+  }
+
+  const segments = data.segments || [];
+  for (const flag of flags) {
+    const card = el(
+      "div",
+      { className: "flag-card" },
+      el(
+        "div",
+        { className: "flag-top" },
+        el("span", { className: `chip chip-${flag.level || "low"}`, text: flag.level || "info" })
+      ),
+      el("p", { className: "flag-text", text: flag.text || "" })
+    );
+
+    if (flag.itemIds && flag.itemIds.length > 0) {
+      const links = el("div", { className: "flag-links" });
+      for (const id of flag.itemIds) {
+        const it = maps.itemById.get(id);
+        links.append(el("button", {
+          type: "button",
+          className: "btn btn-sm",
+          text: it ? it.title : id,
+          onClick: () => selectItem(id, true)
+        }));
+      }
+      card.append(links);
+    }
+
+    for (const ev of flag.evidence || []) {
+      if (ev.kind === "quote") card.append(buildQuoteNode(ev, segments));
+      else if (ev.kind === "photo") {
+        const ph = maps.photoByFile.get(ev.file);
+        if (ph) card.append(buildPhotoEvidenceNode(ph.url, ev.note || ph.file, ev.box));
+      }
+    }
+    dom.flagsList.append(card);
+  }
+}
+
+function selectItem(itemId, openMobile = false) {
+  state.selectedItemId = itemId;
+  state.formDirty = false;
+  if (openMobile) state.mobileDetailOpen = true;
+  renderAll(true);
+}
+
+function renderDetail(data, maps) {
+  dom.detailPanel.classList.toggle("mobile-open", state.mobileDetailOpen);
+  dom.detailPanel.classList.toggle("mobile-closed", !state.mobileDetailOpen);
+  dom.detailContent.replaceChildren();
+
+  const item = state.selectedItemId ? maps.itemById.get(state.selectedItemId) : null;
+  if (!item) {
+    dom.detailContent.className = "empty-state";
+    dom.detailContent.textContent = "Select a checklist item to view evidence or edit its value.";
+    return;
+  }
+
+  dom.detailContent.className = "";
+  const res = maps.resultById.get(item.id);
+  const status = res ? res.status : "missing";
+  const segments = data.segments || [];
+
+  dom.detailContent.append(
+    el(
+      "div",
+      { className: "detail-header" },
+      el("h3", { className: "detail-title", text: item.title }),
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Close",
+        onClick: () => {
+          state.mobileDetailOpen = false;
+          renderDetail(state.data, getMaps(state.data));
+        }
+      })
+    ),
+    el(
+      "div",
+      { className: "item-badges" },
+      el("span", { className: `chip chip-${status}`, text: statusLabel(status) }),
+      res && typeof res.confidence === "number"
+        ? el("span", { className: "chip chip-conf", text: `Confidence ${Math.round(res.confidence * 100)}%` })
+        : null
+    )
+  );
+
+  if (item.description) {
+    dom.detailContent.append(el("p", { className: "detail-desc", text: item.description }));
+  }
+  if (res && res.note) {
+    dom.detailContent.append(el("div", { className: "detail-note", text: res.note }));
+  }
+
+  const quotes = (res && res.evidence || []).filter((e) => e.kind === "quote");
+  if (quotes.length > 0) {
+    dom.detailContent.append(el("div", { className: "sub-heading", text: "Transcript evidence" }));
+    for (const q of quotes) dom.detailContent.append(buildQuoteNode(q, segments));
+  }
+
+  const photoEvs = (res && res.evidence || []).filter((e) => e.kind === "photo");
+  const attachedImages = (res && res.images) || [];
+  if (photoEvs.length > 0 || attachedImages.length > 0) {
+    dom.detailContent.append(el("div", { className: "sub-heading", text: "Photo evidence" }));
+    const shownFiles = new Set();
+    for (const ev of photoEvs) {
+      const ph = maps.photoByFile.get(ev.file);
+      if (ph) {
+        shownFiles.add(ph.file);
+        dom.detailContent.append(buildPhotoEvidenceNode(ph.url, ev.note || ph.file, ev.box));
+      }
+    }
+    const partMap = new Map((item.parts || []).map((p) => [p.id, p.text]));
+    for (const img of attachedImages) {
+      if (shownFiles.has(img.file)) continue;
+      const ph = maps.photoByFile.get(img.file);
+      if (ph) {
+        const label = partMap.get(img.partId) || ph.file;
+        dom.detailContent.append(buildPhotoEvidenceNode(ph.url, label, null));
+      }
+    }
+  }
+
+  const form = el("form", { className: "edit-form" });
+  form.append(el("div", { className: "sub-heading", text: "Edit / Override" }));
+
+  if (item.type === "Image") {
+    const parts = (item.parts && item.parts.length > 0) ? item.parts : [{ id: "", text: item.title }];
+    for (const part of parts) {
+      const hasImg = attachedImages.some((im) => im.partId === part.id);
+      form.append(el(
+        "div",
+        { className: "image-slot-row" },
+        el("div", {},
+          el("div", { text: part.text || item.title }),
+          el("div", { className: "item-value", text: hasImg ? "Photo attached" : "Missing photo" })
+        ),
+        el("button", {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          text: "Take photo",
+          onClick: () => openQrDialog(item.id, part.id || null, part.text || item.title)
+        })
+      ));
+    }
+    form.append(el(
+      "div",
+      { className: "form-actions" },
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: "Mark not applicable",
+        onClick: () => openNaDialog(item.id, item.title)
+      })
+    ));
+  } else if (item.type === "Radio" || item.type === "Checkbox") {
+    const inputType = item.type === "Radio" ? "radio" : "checkbox";
+    const selectedSet = new Set((res && res.partIds) || []);
+    for (const part of item.parts || []) {
+      const inp = el("input", {
+        type: inputType,
+        name: `part_${item.id}`,
+        value: part.id,
+        onChange: () => { state.formDirty = true; }
+      });
+      inp.checked = selectedSet.has(part.id);
+      form.append(el("label", { className: "choice-label" }, inp, el("span", { text: part.text })));
+    }
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const checked = [...form.querySelectorAll("input:checked")].map((i) => i.value);
+      await submitOverride({ itemId: item.id, partIds: checked });
+    });
+    form.append(el(
+      "div",
+      { className: "form-actions" },
+      el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
+      el("button", {
+        type: "button",
+        className: "btn",
+        text: "Not applicable",
+        onClick: () => openNaDialog(item.id, item.title)
+      })
+    ));
+  } else {
+    const textarea = el("textarea", {
+      className: "text-input",
+      rows: "3",
+      placeholder: "Enter answer...",
+      onInput: () => { state.formDirty = true; }
+    });
+    textarea.value = (res && res.text) || "";
+    form.append(textarea);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await submitOverride({ itemId: item.id, text: textarea.value.trim() });
+    });
+    form.append(el(
+      "div",
+      { className: "form-actions" },
+      el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
+      el("button", {
+        type: "button",
+        className: "btn",
+        text: "Not applicable",
+        onClick: () => openNaDialog(item.id, item.title)
+      })
+    ));
+  }
+
+  dom.detailContent.append(form);
+}
+
+function renderAll(forceDetail = false) {
+  if (!state.data) return;
+  const data = state.data;
+  const maps = getMaps(data);
+  dom.meetingName.textContent = data.meetingName || "Untitled visit";
+  renderProgress(data.progress, data.running);
+  renderBanner(data);
+  renderBlockers(data, maps);
+  renderChecklist(data, maps);
+  renderFlags(data, maps);
+  if (forceDetail || !state.formDirty) {
+    renderDetail(data, maps);
+  }
+}
+
+async function fetchState() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) return;
+    state.data = await res.json();
+    renderAll(false);
+  } catch {
+    // Ignore transient poll errors
+  }
+}
+
+async function submitOverride(payload) {
+  try {
+    const res = await fetch("/api/override", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(body.error || "Could not save override");
+      return;
+    }
+    state.formDirty = false;
+    showToast("Saved");
+    await fetchState();
+    renderAll(true);
+  } catch {
+    showToast("Network error while saving");
+  }
+}
+
+async function runAnalyze() {
+  if (state.analyzing) return;
+  state.analyzing = true;
+  state.analyzeStartMs = Date.now();
+  renderProgress({ photosDone: 0, photosTotal: 0, transcriptDone: false }, true);
+
+  try {
+    const useDemo = !state.hasCustomUpload;
+    const res = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ demo: useDemo })
+    });
+    if (!res.ok || !res.body) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Analysis failed to start");
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const jsonText = line.slice(5).trim();
+        if (!jsonText) continue;
+        try {
+          const msg = JSON.parse(jsonText);
+          if (msg.error) showToast(msg.error);
+          if (msg.progress) renderProgress(msg.progress, !msg.done);
+        } catch {
+          // Ignore malformed SSE frame
+        }
+      }
+    }
+    showToast("Analysis complete");
+  } catch {
+    showToast("Analysis connection error");
+  } finally {
+    state.analyzing = false;
+    renderProgress(null, false);
+    await fetchState();
+    renderAll(true);
+  }
+}
+
+async function uploadTranscript(file) {
+  try {
+    const text = await file.text();
+    const res = await fetch("/api/transcript", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: text
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(body.error || "Transcript upload failed");
+      return;
+    }
+    state.hasCustomUpload = true;
+    showToast("Transcript uploaded");
+    await fetchState();
+  } catch {
+    showToast("Could not upload transcript");
+  }
+}
+
+async function uploadPhotos(files) {
+  let uploaded = 0;
+  for (const file of files) {
+    try {
+      const res = await fetch("/api/photos", {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "x-filename": file.name
+        },
+        body: file
+      });
+      if (res.ok) uploaded++;
+      else {
+        const body = await res.json().catch(() => ({}));
+        showToast(body.error || `Failed to upload ${file.name}`);
+      }
+    } catch {
+      showToast(`Error uploading ${file.name}`);
+    }
+  }
+  if (uploaded > 0) {
+    state.hasCustomUpload = true;
+    showToast(`Uploaded ${uploaded} photo${uploaded === 1 ? "" : "s"}`);
+    await fetchState();
+  }
+}
+
+function downscaleToJpeg(file, maxDim = 1600) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("JPEG encoding failed"));
+      }, "image/jpeg", 0.85);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read image"));
+    };
+    img.src = url;
+  });
+}
+
+async function openQrDialog(itemId, partId, title) {
+  dom.qrTitle.textContent = title ? `Photo: ${title}` : "Take photo";
+  dom.qrBody.replaceChildren(el("div", { className: "empty-state", text: "Generating capture link..." }));
+  dom.qrUploadStatus.classList.add("hidden");
+  dom.qrFallbackInput.value = "";
+  state.activeCaptureToken = null;
+  dom.qrDialog.showModal();
+
+  try {
+    const qs = new URLSearchParams({ itemId });
+    if (partId) qs.set("partId", partId);
+    const res = await fetch(`/api/capture-link?${qs.toString()}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) {
+      dom.qrBody.replaceChildren(el("div", { className: "empty-state", text: data.error || "Could not create capture link" }));
+      return;
+    }
+    try {
+      const parsed = new URL(data.url, location.origin);
+      state.activeCaptureToken = parsed.searchParams.get("token");
+    } catch {
+      state.activeCaptureToken = null;
+    }
+    dom.qrBody.replaceChildren(
+      data.qr ? el("img", { src: data.qr, alt: "Capture QR code" }) : null,
+      el("a", { href: data.url, target: "_blank", rel: "noopener noreferrer", className: "qr-url", text: data.url })
+    );
+  } catch {
+    dom.qrBody.replaceChildren(el("div", { className: "empty-state", text: "Network error creating capture link" }));
+  }
+}
+
+function openNaDialog(itemId, title) {
+  state.naItemId = itemId;
+  dom.naTitle.textContent = title ? `Not applicable: ${title}` : "Mark not applicable";
+  dom.naReasonInput.value = "";
+  dom.naDialog.showModal();
+  dom.naReasonInput.focus();
+}
+
+dom.analyzeBtn.addEventListener("click", runAnalyze);
+
+dom.transcriptInput.addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (file) await uploadTranscript(file);
+  e.target.value = "";
+});
+
+dom.photosInput.addEventListener("change", async (e) => {
+  const files = e.target.files ? [...e.target.files] : [];
+  if (files.length > 0) await uploadPhotos(files);
+  e.target.value = "";
+});
+
+dom.qrCloseBtn.addEventListener("click", () => dom.qrDialog.close());
+
+dom.qrFallbackInput.addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file || !state.activeCaptureToken) return;
+  dom.qrUploadStatus.classList.remove("hidden");
+  dom.qrUploadStatus.textContent = "Checking photo...";
+  try {
+    const jpeg = await downscaleToJpeg(file, 1600);
+    const res = await fetch(`/api/capture?token=${encodeURIComponent(state.activeCaptureToken)}`, {
+      method: "POST",
+      headers: { "Content-Type": "image/jpeg" },
+      body: jpeg
+    });
+    const data = await res.json().catch(() => ({}));
+    const accepted = res.ok && data.accepted !== false && data.ok !== false && !data.error;
+    if (accepted) {
+      dom.qrUploadStatus.textContent = "ACCEPTED! Photo added to visit.";
+      showToast("Photo accepted");
+      await fetchState();
+      renderAll(true);
+      setTimeout(() => dom.qrDialog.close(), 900);
+    } else {
+      dom.qrUploadStatus.textContent = `REFUSED: ${data.reason || data.error || "Photo did not meet requirements"}`;
+    }
+  } catch {
+    dom.qrUploadStatus.textContent = "Upload failed. Please try again.";
+  } finally {
+    e.target.value = "";
+  }
+});
+
+dom.naCancelBtn.addEventListener("click", () => dom.naDialog.close());
+
+dom.naForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const reason = dom.naReasonInput.value.trim();
+  if (!reason || !state.naItemId) return;
+  dom.naDialog.close();
+  await submitOverride({ itemId: state.naItemId, notApplicableReason: reason });
+});
+
+fetchState();
+setInterval(fetchState, 3000);

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VisitProof Capture</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="capture-shell">
+      <div class="brand-group">
+        <h1 class="brand">VisitProof</h1>
+        <span class="meeting-name">Guided photo capture</span>
+      </div>
+
+      <section class="capture-card">
+        <h2 id="slotTitle" class="capture-slot-title">Loading photo request...</h2>
+        <p id="slotDesc" class="capture-slot-desc"></p>
+      </section>
+
+      <label id="cameraCta" class="camera-cta">
+        <span id="cameraCtaText">Take photo</span>
+        <input id="cameraInput" type="file" accept="image/*" capture="environment">
+      </label>
+
+      <img id="previewImg" class="capture-preview hidden" alt="Selected photo preview">
+
+      <div id="statusMsg" class="capture-status hidden" role="status" aria-live="polite"></div>
+
+      <section id="resultBox" class="capture-result hidden" aria-live="polite">
+        <h3 id="resultHeading" class="capture-result-heading"></h3>
+        <p id="resultReason" class="capture-result-reason"></p>
+        <button id="retryBtn" class="btn" type="button">Take another photo</button>
+      </section>
+    </main>
+    <script type="module" src="/capture.js"></script>
+  </body>
+</html>
