@@ -182,6 +182,12 @@ export default function App() {
   const [naModal, setNaModal] = useState<{ itemId: string; title: string } | null>(null);
   const [naReason, setNaReason] = useState("");
   const [qrModal, setQrModal] = useState<{ title: string; url?: string; qr?: string; token?: string; status?: string; loading?: boolean } | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [burstShots, setBurstShots] = useState<{ id: string; preview: string; status: "uploading" | "ok" | "flagged"; note?: string }[]>([]);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
 
   // Detail form state
   const [editPartIds, setEditPartIds] = useState<string[]>([]);
@@ -411,18 +417,48 @@ export default function App() {
     }
   };
 
-  const snapLivePhoto = async (file: File) => {
-    showToast("Checking photo...");
+  const stopCamera = useCallback(() => {
+    if (camStreamRef.current) {
+      camStreamRef.current.getTracks().forEach((t) => t.stop());
+      camStreamRef.current = null;
+    }
+    setCameraOpen(false);
+    setCameraError(null);
+  }, []);
+
+  const openMultiCamera = async () => {
+    setBurstShots([]);
+    setCameraError(null);
+    setCameraOpen(true);
     try {
-      const jpeg = await downscaleToJpeg(file, 1600);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1600 }, height: { ideal: 1200 } },
+        audio: false,
+      });
+      camStreamRef.current = stream;
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch {
+      setCameraError("Camera preview unavailable here. Use the Gallery button below to pick multiple photos at once.");
+    }
+  };
+
+  const uploadSingleLiveBlob = async (blob: Blob, previewUrl: string) => {
+    const shotId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setBurstShots((prev) => [{ id: shotId, preview: previewUrl, status: "uploading" }, ...prev]);
+    try {
       const res = await fetch("/api/photo-live", {
         method: "POST",
         headers: { "Content-Type": "image/jpeg" },
-        body: jpeg,
+        body: blob,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(body.error || "Could not analyze photo");
+        setBurstShots((prev) => prev.map((s) => (s.id === shotId ? { ...s, status: "flagged", note: body.error || "Failed" } : s)));
         return;
       }
       setHasCustomUpload(true);
@@ -430,9 +466,41 @@ export default function App() {
         lastStateJson.current = JSON.stringify(body.state);
         setData(body.state);
       }
-      showToast(body.usable ? `Photo saved (${body.slotsMatched || 0} slot matched)` : `Flagged: ${(body.issues || ["unclear"]).join(", ")}`);
+      setBurstShots((prev) =>
+        prev.map((s) =>
+          s.id === shotId
+            ? { ...s, status: body.usable ? "ok" : "flagged", note: body.usable ? `${body.slotsMatched || 0} slot` : (body.issues || ["Flagged"])[0] }
+            : s
+        )
+      );
     } catch {
-      showToast("Error capturing photo");
+      setBurstShots((prev) => prev.map((s) => (s.id === shotId ? { ...s, status: "flagged", note: "Error" } : s)));
+    }
+  };
+
+  const captureVideoFrame = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const previewUrl = canvas.toDataURL("image/jpeg", 0.5);
+    canvas.toBlob((blob) => {
+      if (blob) void uploadSingleLiveBlob(blob, previewUrl);
+    }, "image/jpeg", 0.85);
+  };
+
+  const snapMultipleFiles = async (files: FileList) => {
+    for (const file of Array.from(files)) {
+      try {
+        const jpeg = await downscaleToJpeg(file, 1600);
+        const preview = URL.createObjectURL(jpeg);
+        void uploadSingleLiveBlob(jpeg, preview);
+      } catch {
+        showToast(`Could not read ${file.name}`);
+      }
     }
   };
 
@@ -833,25 +901,43 @@ export default function App() {
                       <div className="h-1.5 rounded-full bg-white/25 mt-2 overflow-hidden">
                         <div className="h-full bg-white rounded-full transition-all duration-300" style={{ width: `${metrics.pct}%` }} />
                       </div>
-                      <div className="flex justify-between text-[11px] font-semibold opacity-90 mt-1.5 tabular-nums">
+                      <div className="flex justify-between items-center text-[11px] font-semibold opacity-95 mt-1.5 tabular-nums">
                         <span>{metrics.ready} of {metrics.total} ready</span>
-                        <span>{data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} segments</span>
+                        <button
+                          type="button"
+                          onClick={() => setSourcesOpen("photos")}
+                          className="underline decoration-white/60 underline-offset-2 font-bold"
+                        >
+                          {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} notes (View)
+                        </button>
                       </div>
                     </section>
 
-                    {/* Live Photo Strip */}
-                    {(data?.photos.length ?? 0) > 0 && (
-                      <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
-                        {data!.photos.slice(-12).map((p) => (
+                    {/* Live Photo Strip + Sources Pill */}
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSourcesOpen("photos")}
+                        className="h-14 px-3.5 rounded-xl bg-white border border-[#E4E4DF] text-xs font-bold text-[#141413] shrink-0 flex flex-col items-start justify-center"
+                      >
+                        <span>Sources</span>
+                        <span className="text-[11px] text-[#6E6D66] font-semibold">{data?.photos.length ?? 0} img · {data?.segments.length ?? 0} txt</span>
+                      </button>
+                      {(data?.photos ?? []).slice(-12).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSourcesOpen("photos")}
+                          className="shrink-0 p-0 border-0 bg-transparent"
+                        >
                           <img
-                            key={p.id}
                             src={p.url}
                             alt={p.file}
-                            className={`w-14 h-14 rounded-xl object-cover shrink-0 border-2 bg-[#1C1C1A] ${p.usable ? "border-[#E4E4DF]" : "border-[#C8372D] opacity-70"}`}
+                            className={`w-14 h-14 rounded-xl object-cover border-2 bg-[#1C1C1A] ${p.usable ? "border-[#E4E4DF]" : "border-[#ED543C] opacity-75"}`}
                           />
-                        ))}
-                      </div>
-                    )}
+                        </button>
+                      ))}
+                    </div>
 
                     {/* Blockers */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
@@ -1260,16 +1346,15 @@ export default function App() {
           {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME */}
           <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe">
             <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
-              <label className="relative overflow-hidden w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition" title="Snap site photo">
+              <button
+                type="button"
+                onClick={openMultiCamera}
+                className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition"
+                title="Multi-shot site camera"
+                aria-label="Multi-shot site camera"
+              >
                 <Camera className="w-5 h-5" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="absolute inset-0 opacity-0 cursor-pointer"
-                  onChange={(e) => { if (e.target.files?.[0]) snapLivePhoto(e.target.files[0]); e.target.value = ""; }}
-                />
-              </label>
+              </button>
               <button
                 type="button"
                 onClick={toggleVoiceNote}
@@ -1454,6 +1539,142 @@ export default function App() {
             />
             <button type="submit" className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Save as N/A</button>
           </form>
+        </div>
+      )}
+
+      {/* MULTI-SHOT LIVE CAMERA OVERLAY */}
+      {cameraOpen && (
+        <div className="fixed inset-0 z-[55] bg-[#141413] text-white flex flex-col">
+          <div className="px-4 py-3 flex items-center justify-between border-b border-white/10">
+            <div>
+              <div className="text-sm font-extrabold">Multi-Shot Site Camera</div>
+              <div className="text-xs text-white/65">{burstShots.length} photo{burstShots.length === 1 ? "" : "s"} snapped in this session</div>
+            </div>
+            <button type="button" onClick={stopCamera} className="h-10 px-4 rounded-full bg-white text-[#141413] text-xs font-extrabold">
+              Done
+            </button>
+          </div>
+
+          <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
+            {cameraError ? (
+              <div className="p-6 text-center text-sm text-white/80 max-w-xs">{cameraError}</div>
+            ) : (
+              <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
+            )}
+          </div>
+
+          {burstShots.length > 0 && (
+            <div className="px-3 py-2 bg-black/80 flex gap-2 overflow-x-auto no-scrollbar border-t border-white/10">
+              {burstShots.map((s) => (
+                <div key={s.id} className="relative shrink-0">
+                  <img src={s.preview} alt="Captured" className="w-14 h-14 rounded-xl object-cover border border-white/25" />
+                  <span className={`absolute -bottom-1 inset-x-0.5 text-center text-[9px] font-extrabold rounded px-1 truncate ${
+                    s.status === "ok" ? "bg-[#16B368] text-white" : s.status === "flagged" ? "bg-[#ED543C] text-white" : "bg-black/80 text-white"
+                  }`}>
+                    {s.status === "uploading" ? "..." : s.note || s.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="px-5 py-4 pb-safe bg-[#141413] border-t border-white/10 flex items-center justify-between gap-4">
+            <label className="relative overflow-hidden h-12 px-4 rounded-2xl bg-white/15 text-white text-xs font-bold flex items-center justify-center cursor-pointer">
+              <span>Gallery (Multi)</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="absolute inset-0 opacity-0 cursor-pointer"
+                onChange={(e) => { if (e.target.files?.length) void snapMultipleFiles(e.target.files); e.target.value = ""; }}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={captureVideoFrame}
+              disabled={Boolean(cameraError)}
+              aria-label="Take photo"
+              className="w-[72px] h-[72px] rounded-full bg-white border-4 border-white/35 active:scale-90 transition disabled:opacity-30 shrink-0"
+            />
+
+            <button type="button" onClick={stopCamera} className="h-12 px-4 rounded-2xl bg-white/15 text-white text-xs font-bold">
+              Finish ({burstShots.length})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* VISIT SOURCES DRAWER (Photos + Transcript & Voice Notes) */}
+      {sourcesOpen && (
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4">
+          <div className="w-full max-w-xl max-h-[86dvh] rounded-t-3xl lg:rounded-3xl bg-white flex flex-col overflow-hidden shadow-2xl">
+            <div className="p-4 border-b border-[#E4E4DF] space-y-3">
+              <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold">Added to This Visit</h3>
+                <button type="button" onClick={() => setSourcesOpen(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen("photos")}
+                  className={`h-10 rounded-xl text-xs font-extrabold transition ${sourcesOpen === "photos" ? "bg-[#141413] text-white" : "text-[#5C5C57]"}`}
+                >
+                  Photos ({data?.photos.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen("transcript")}
+                  className={`h-10 rounded-xl text-xs font-extrabold transition ${sourcesOpen === "transcript" ? "bg-[#141413] text-white" : "text-[#5C5C57]"}`}
+                >
+                  Transcript &amp; Notes ({data?.segments.length ?? 0})
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 pb-8">
+              {sourcesOpen === "photos" ? (
+                (data?.photos.length ?? 0) === 0 ? (
+                  <div className="py-10 text-center text-sm text-[#6E6D66]">No photos added yet. Tap the Camera button to snap multiple photos.</div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {data!.photos.map((p) => (
+                      <div key={p.id} className="rounded-2xl overflow-hidden border border-[#E4E4DF] bg-[#F6F6F4]">
+                        <img src={p.url} alt={p.file} loading="lazy" className="w-full h-28 object-cover bg-[#1C1C1A]" />
+                        <div className="p-2 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-bold truncate">{p.file}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${p.usable ? "bg-[#E9F9F0] text-[#118C53]" : "bg-[#FEF0EC] text-[#D94326]"}`}>
+                              {p.usable ? "OK" : "FLAG"}
+                            </span>
+                          </div>
+                          {!p.usable && p.issues.length > 0 && (
+                            <div className="text-[10px] text-[#D94326] leading-tight">{p.issues.join(", ")}</div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (data?.segments.length ?? 0) === 0 ? (
+                <div className="py-10 text-center text-sm text-[#6E6D66]">No transcript or voice notes yet. Tap the Mic button to record.</div>
+              ) : (
+                <div className="space-y-2">
+                  {data!.segments.map((seg, i) => (
+                    <div key={i} className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs space-y-1">
+                      <div className="font-extrabold text-[#141413] tabular-nums">
+                        {formatTime(seg.timeSeconds)} · {seg.speaker}
+                      </div>
+                      <div className="text-[#5C5C57]">{seg.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
