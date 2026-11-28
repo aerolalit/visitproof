@@ -1,0 +1,200 @@
+{
+  "transcriptCandidates": [
+    {
+      "itemId": "sample-tile-type",
+      "source": "transcript",
+      "partIds": ["tile-pantile"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.92,
+      "note": "Homeowner stated roof has red clay pantiles",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 3,
+          "timeSeconds": 80,
+          "quote": "The roof has red clay pantiles and scaffolding is no problem on the front and back patio."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-scaffolding",
+      "source": "transcript",
+      "partIds": ["scaff-yes"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.95,
+      "note": "Scaffolding possible on front and back patio",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 3,
+          "timeSeconds": 80,
+          "quote": "The roof has red clay pantiles and scaffolding is no problem on the front and back patio."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-roof-pitch",
+      "source": "transcript",
+      "partIds": [],
+      "text": "35°",
+      "notApplicable": false,
+      "confidence": 0.96,
+      "note": "Corrected from 40° guess to 35° via roofer's invoice",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 8,
+          "timeSeconds": 240,
+          "quote": "I just found the roofer's invoice from last year. It says the roof pitch is 35 degrees, not 40."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-cabinet-replace",
+      "source": "transcript",
+      "partIds": ["cab-unsure"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.9,
+      "note": "Consultant unsure whether old meter cabinet needs full replacement; electrician review needed",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 7,
+          "timeSeconds": 190,
+          "quote": "Looking at the meter cabinet in the basement, it is pretty old. Whether it needs full replacement, I am not sure, our electrician will need to check."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-hot-water",
+      "source": "transcript",
+      "partIds": ["hw-tank", "hw-instant"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.97,
+      "note": "Both hot water storage tank in cellar and instantaneous water heater in guest bathroom",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 1,
+          "timeSeconds": 28,
+          "quote": "Right now we have an old oil boiler in the cellar and a hot water storage tank next to it. Upstairs in the guest bathroom there is also a small electric instantaneous water heater under the sink."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-neighbour-dist",
+      "source": "transcript",
+      "partIds": ["dist-lt5"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.98,
+      "note": "Laser measured 3.60 m to neighbour's wall (overriding 6 m guess)",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 6,
+          "timeSeconds": 145,
+          "quote": "Let me measure with the laser. It is actually 3.60 metres to the neighbour's wall, so under five metres."
+        }
+      ]
+    }
+  ],
+  "transcriptFlags": [
+    {
+      "level": "medium",
+      "text": "Outdoor heat pump unit is 3.60 m from the neighbour's wall (under 5 m): verify local noise setback requirements.",
+      "itemIds": ["sample-neighbour-dist"],
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 6,
+          "timeSeconds": 145,
+          "quote": "Let me measure with the laser. It is actually 3.60 metres to the neighbour's wall, so under five metres."
+        }
+      ]
+    },
+    {
+      "level": "medium",
+      "text": "Old meter cabinet may require replacement before heat pump installation; electrician check required.",
+      "itemIds": ["sample-cabinet-replace"],
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 7,
+          "timeSeconds": 190,
+          "quote": "Looking at the meter cabinet in the basement, it is pretty old. Whether it needs full replacement, I am not sure, our electrician will need to check."
+        }
+      ]
+    }
+  ],
+  "photoAnalyses": [
+    {
+      "file": "meter_cabinet.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Open residential electrical cabinet showing DIN-rail circuit breakers clearly.",
+      "slots": [
+        {
+          "itemId": "sample-cabinet-photo",
+          "partId": "part-open-cabinet",
+          "confidence": 0.94,
+          "box": [80, 90, 920, 910]
+        }
+      ],
+      "candidates": [],
+      "flags": []
+    },
+    {
+      "file": "boiler_room.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Existing residential heating system installed in basement utility room.",
+      "slots": [
+        {
+          "itemId": "sample-hp-photos",
+          "partId": "part-heating",
+          "confidence": 0.92,
+          "box": [120, 140, 890, 860]
+        }
+      ],
+      "candidates": [],
+      "flags": []
+    },
+    {
+      "file": "roof_house.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Exterior view of German residential building with sloped red tiled roof and clear access for scaffolding.",
+      "slots": [],
+      "candidates": [
+        {
+          "itemId": "sample-scaffolding",
+          "source": "photo",
+          "partIds": ["scaff-yes"],
+          "text": "",
+          "notApplicable": false,
+          "confidence": 0.88,
+          "note": "Clear exterior access visible for scaffolding",
+          "evidence": [
+            {
+              "kind": "photo",
+              "file": "roof_house.jpg",
+              "note": "Clear exterior access visible for scaffolding",
+              "box": [40, 80, 460, 920]
+            }
+          ]
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "timings": {
+    "transcript": 4.2,
+    "photos": 5.8,
+    "total": 6.1
+  }
+}

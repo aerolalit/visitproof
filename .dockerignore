@@ -1,0 +1,8 @@
+node_modules
+runs
+.git
+.gitignore
+docs
+*.log
+.env
+.env.*

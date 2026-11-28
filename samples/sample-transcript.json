@@ -1,0 +1,50 @@
+{
+  "meetingName": "Sample Visit: Oil Boiler to Heat Pump (Synthetic Demo)",
+  "segments": [
+    {
+      "timeSeconds": 12,
+      "speaker": "Consultant",
+      "text": "Thanks for having me today. Let us walk through the house so we can plan the heat pump replacement."
+    },
+    {
+      "timeSeconds": 28,
+      "speaker": "Homeowner",
+      "text": "Sure. Right now we have an old oil boiler in the cellar and a hot water storage tank next to it. Upstairs in the guest bathroom there is also a small electric instantaneous water heater under the sink."
+    },
+    {
+      "timeSeconds": 65,
+      "speaker": "Consultant",
+      "text": "Got it, both a hot water storage tank and an instantaneous water heater. What about solar PV on the roof right now?"
+    },
+    {
+      "timeSeconds": 80,
+      "speaker": "Homeowner",
+      "text": "The roof has red clay pantiles and scaffolding is no problem on the front and back patio. The roofer guessed about 40 degrees pitch."
+    },
+    {
+      "timeSeconds": 115,
+      "speaker": "Consultant",
+      "text": "Let us check the outdoor unit spot by the side wall. How far is it to your neighbour's house?"
+    },
+    {
+      "timeSeconds": 128,
+      "speaker": "Homeowner",
+      "text": "I would guess around six metres at least."
+    },
+    {
+      "timeSeconds": 145,
+      "speaker": "Consultant",
+      "text": "Let me measure with the laser. It is actually 3.60 metres to the neighbour's wall, so under five metres."
+    },
+    {
+      "timeSeconds": 190,
+      "speaker": "Consultant",
+      "text": "Looking at the meter cabinet in the basement, it is pretty old. Whether it needs full replacement, I am not sure, our electrician will need to check."
+    },
+    {
+      "timeSeconds": 240,
+      "speaker": "Homeowner",
+      "text": "I just found the roofer's invoice from last year. It says the roof pitch is 35 degrees, not 40."
+    }
+  ]
+}

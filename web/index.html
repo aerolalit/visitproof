@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>VisitProof</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <!-- SCREEN 1: VISITS LIST (Variant 1A) -->
+    <div id="viewVisits" class="screen">
+      <header class="app-header">
+        <div class="brand-group">
+          <span class="header-kicker">VisitProof Copilot</span>
+          <h1 class="brand-lg">Site Visits</h1>
+        </div>
+        <button id="visitsProofBtn" class="btn btn-sm" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Proof Board</span>
+        </button>
+      </header>
+
+      <main class="container container-visits">
+        <div id="visitsFilterStrip" class="pill-strip"></div>
+        <div id="visitsList" class="visits-list"></div>
+
+        <div class="sample-hint-card">
+          <div class="sample-hint-text">
+            <strong>Testing or judging VisitProof?</strong>
+            <span>Run the built-in synthetic solar &amp; heat-pump visit in one tap.</span>
+          </div>
+          <button id="runSampleFromHomeBtn" class="btn btn-sm" type="button" aria-label="Analyze sample visit">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Analyze sample</span>
+          </button>
+        </div>
+      </main>
+
+      <div class="visits-bottom-bar">
+        <button id="newVisitBtn" class="btn btn-primary btn-xl" type="button">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <span>Start New Site Visit</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- SCREEN 2: ACTIVE CLIENT VISIT (Compact 2A + Big Touch Chrome) -->
+    <div id="viewVisit" class="screen hidden">
+      <header class="app-header">
+        <div class="visit-header-left">
+          <button id="backToVisitsBtn" class="icon-btn" type="button" aria-label="Back to visits">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div class="brand-group">
+            <h1 id="activeClientName" class="brand">Mueller House</h1>
+            <span id="meetingName" class="meeting-name">Site visit</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="speakBlockersBtn" class="icon-btn icon-btn-accent" type="button" aria-label="Speak blockers aloud" title="Speak blockers">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="progressBar" class="progress-bar-wrap hidden" role="status" aria-live="polite">
+        <div class="progress-top">
+          <span id="progressText">Analyzing...</span>
+          <span id="progressTimer">0.0s</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <main class="container container-visit">
+        <nav class="desktop-tabs" aria-label="Main sections">
+          <button class="tab-btn active" data-tab="gate" type="button">
+            <span>Gate</span>
+            <span id="badgeGateDesktop" class="tab-badge">0</span>
+          </button>
+          <button class="tab-btn" data-tab="checklist" type="button">
+            <span>Checklist</span>
+            <span id="badgeChecklistDesktop" class="tab-badge">0</span>
+          </button>
+          <button class="tab-btn" data-tab="flags" type="button">
+            <span>Flags</span>
+            <span id="badgeFlagsDesktop" class="tab-badge">0</span>
+          </button>
+          <button class="tab-btn" data-tab="proof" type="button">
+            <span>Proof Board</span>
+            <span id="badgeProofDesktop" class="tab-badge">0</span>
+          </button>
+        </nav>
+
+        <div id="workspaceGrid" class="workspace with-detail">
+          <div class="main-col">
+            <!-- TAB 1: GATE -->
+            <section id="tabGate" class="tab-panel active">
+              <!-- Compact Gate Strip -->
+              <section id="gateBanner" class="gate-strip gate-red" aria-live="polite">
+                <div class="gate-strip-top">
+                  <div class="gate-strip-left">
+                    <span class="gate-strip-kicker">Can I leave?</span>
+                    <h2 id="gateHeadline" class="gate-strip-title">Checking visit...</h2>
+                  </div>
+                  <div class="gate-strip-right">
+                    <span id="readinessPct" class="gate-pct-pill">0%</span>
+                  </div>
+                </div>
+                <div class="readiness-track">
+                  <div id="readinessFill" class="readiness-fill"></div>
+                </div>
+                <div class="gate-strip-meta">
+                  <span id="readinessText">0 of 0 ready</span>
+                  <span id="gateMeta">0 photos · 0 segments</span>
+                </div>
+              </section>
+
+              <div id="livePhotoStrip" class="photo-strip hidden"></div>
+
+              <section id="blockersSection" class="section-card">
+                <h3 class="section-title">
+                  <span>Blockers</span>
+                  <span id="blockersCount" class="count-pill">0</span>
+                </h3>
+                <div id="ownerFilters" class="pill-strip"></div>
+                <div id="blockersList"></div>
+              </section>
+            </section>
+
+            <!-- TAB 2: CHECKLIST -->
+            <section id="tabChecklist" class="tab-panel">
+              <section class="section-card">
+                <h3 class="section-title">
+                  <span>Checklist &amp; Evidence</span>
+                  <span id="checklistCount" class="count-pill">0</span>
+                </h3>
+                <div id="checklistFilters" class="pill-strip"></div>
+                <div id="checklistRoot"></div>
+              </section>
+            </section>
+
+            <!-- TAB 3: FLAGS -->
+            <section id="tabFlags" class="tab-panel">
+              <section class="section-card">
+                <h3 class="section-title">
+                  <span>Risk Flags &amp; Conflicts</span>
+                  <span id="flagsCount" class="count-pill">0</span>
+                </h3>
+                <div id="flagsList"></div>
+              </section>
+            </section>
+
+            <!-- TAB 4: PROOF BOARD -->
+            <section id="tabProof" class="tab-panel">
+              <section class="section-card">
+                <h3 class="section-title">
+                  <span>Proof Board (4-visit eval)</span>
+                  <span id="proofBoardCount" class="count-pill">0</span>
+                </h3>
+                <p class="section-sub">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+                <div id="proofBoardRoot" class="empty-state">Loading benchmark results...</div>
+              </section>
+            </section>
+          </div>
+
+          <div id="detailBackdrop" class="detail-backdrop hidden"></div>
+          <aside id="detailPanel" class="detail-panel mobile-closed" aria-label="Item evidence and edit">
+            <div class="sheet-handle" aria-hidden="true"></div>
+            <div id="detailContent" class="empty-state">Tap any checklist item or blocker to inspect evidence or edit its value.</div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- Big Touch-Friendly Bottom Chrome (Capture Dock + 4-Icon Tab Bar) -->
+      <div class="mobile-bottom-chrome">
+        <div class="capture-dock">
+          <label class="dock-icon-btn dock-cam" title="Snap site photo" aria-label="Snap site photo">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            <input id="liveSnapInput" type="file" accept="image/*" capture="environment">
+          </label>
+          <button id="voiceNoteBtn" class="dock-icon-btn dock-mic" type="button" title="Record conversation" aria-label="Record conversation">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          </button>
+          <button id="uploadModalBtn" class="dock-icon-btn dock-attach" type="button" title="Import transcript or photos" aria-label="Import files">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <button id="analyzeBtn" class="dock-check-btn" type="button" aria-label="Analyze visit">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span id="analyzeBtnText">Check Visit</span>
+          </button>
+        </div>
+
+        <nav class="bottom-nav" aria-label="Mobile navigation">
+          <button class="bottom-tab active" data-tab="gate" type="button">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Gate</span>
+            <span id="badgeGateMobile" class="nav-badge">0</span>
+          </button>
+          <button class="bottom-tab" data-tab="checklist" type="button">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <span>Checklist</span>
+            <span id="badgeChecklistMobile" class="nav-badge">0</span>
+          </button>
+          <button class="bottom-tab" data-tab="flags" type="button">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+            <span>Flags</span>
+            <span id="badgeFlagsMobile" class="nav-badge">0</span>
+          </button>
+          <button class="bottom-tab" data-tab="proof" type="button">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span>Proof</span>
+            <span id="badgeProofMobile" class="nav-badge">0</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+
+    <!-- New Visit Modal -->
+    <dialog id="newVisitDialog" class="modal">
+      <form id="newVisitForm" class="modal-inner" method="dialog">
+        <div class="modal-header">
+          <h3 class="modal-title">Start New Site Visit</h3>
+          <button id="newVisitCancelBtn" class="btn btn-sm" type="button">Cancel</button>
+        </div>
+        <label class="field-label" for="clientNameInput">Client or Property Name</label>
+        <input id="clientNameInput" class="text-input" type="text" required placeholder="e.g. Weber House, Hauptstr. 12">
+        <label class="field-label" for="clientSubtitleInput">Project Scope</label>
+        <input id="clientSubtitleInput" class="text-input" type="text" placeholder="e.g. Oil boiler to Heat pump + PV">
+        <div class="form-actions">
+          <button class="btn btn-primary btn-lg" type="submit">Create &amp; Open Visit</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Upload / Import Modal -->
+    <dialog id="uploadDialog" class="modal">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h3 class="modal-title">Import Visit Files</h3>
+          <button id="uploadCloseBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <p class="modal-hint">Import an existing transcript JSON and batch photos, or run the built-in sample visit.</p>
+        <div id="uploadSummary" class="upload-summary">0 photos · 0 transcript segments loaded</div>
+        <label class="btn btn-lg file-btn">
+          <span>Import transcript (.json)</span>
+          <input id="transcriptInput" type="file" accept=".json,application/json">
+        </label>
+        <label class="btn btn-lg file-btn">
+          <span>Import photos (JPEG / PNG)</span>
+          <input id="photosInput" type="file" accept="image/jpeg,image/png,image/*" multiple>
+        </label>
+        <div class="form-actions">
+          <button id="uploadAnalyzeBtn" class="btn btn-primary btn-lg" type="button">Analyze visit now</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- QR Capture Modal -->
+    <dialog id="qrDialog" class="modal">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h3 id="qrTitle" class="modal-title">Take photo</h3>
+          <button id="qrCloseBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <div id="qrBody" class="qr-wrap"></div>
+        <label class="btn btn-primary btn-lg file-btn">
+          <span>Open camera on this device</span>
+          <input id="qrFallbackInput" type="file" accept="image/*" capture="environment">
+        </label>
+        <div id="qrUploadStatus" class="empty-state hidden"></div>
+      </div>
+    </dialog>
+
+    <!-- Not Applicable Modal -->
+    <dialog id="naDialog" class="modal">
+      <form id="naForm" class="modal-inner" method="dialog">
+        <div class="modal-header">
+          <h3 id="naTitle" class="modal-title">Mark not applicable</h3>
+          <button id="naCancelBtn" class="btn btn-sm" type="button">Cancel</button>
+        </div>
+        <label class="field-label" for="naReasonInput">Reason (required)</label>
+        <textarea id="naReasonInput" class="text-input" rows="3" required placeholder="Why does this item not apply?"></textarea>
+        <div class="form-actions">
+          <button class="btn btn-primary btn-lg" type="submit">Save as N/A</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

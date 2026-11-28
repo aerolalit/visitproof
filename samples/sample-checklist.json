@@ -1,0 +1,111 @@
+{
+  "name": "Sample Solar & Heat Pump Site Visit Checklist",
+  "blocks": [
+    {
+      "name": "PV & Roof",
+      "segments": [
+        {
+          "name": "Roof & Scaffolding",
+          "items": [
+            {
+              "id": "sample-tile-type",
+              "type": "Radio",
+              "title": "Tile type",
+              "description": "Primary roof covering on the main roof.",
+              "required": true,
+              "parts": [
+                { "id": "tile-pantile", "text": "Pantile" },
+                { "id": "tile-frankfurt", "text": "Frankfurt pan tile" },
+                { "id": "tile-beaver", "text": "Beaver tail" },
+                { "id": "tile-other", "text": "Other" }
+              ]
+            },
+            {
+              "id": "sample-scaffolding",
+              "type": "Radio",
+              "title": "Can scaffolding be put up?",
+              "required": true,
+              "parts": [
+                { "id": "scaff-yes", "text": "Yes" },
+                { "id": "scaff-no", "text": "No" }
+              ]
+            },
+            {
+              "id": "sample-roof-pitch",
+              "type": "Freetext",
+              "title": "Roof pitch",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "Meter Cabinet",
+          "items": [
+            {
+              "id": "sample-cabinet-replace",
+              "type": "Radio",
+              "title": "Meter cabinet replacement",
+              "required": true,
+              "parts": [
+                { "id": "cab-yes", "text": "Yes" },
+                { "id": "cab-no", "text": "No" },
+                { "id": "cab-unsure", "text": "Not sure" }
+              ]
+            },
+            {
+              "id": "sample-cabinet-photo",
+              "type": "Image",
+              "title": "Meter cabinet photos",
+              "description": "Cabinet door must be photographed open so fuses and meter space are visible.",
+              "required": true,
+              "parts": [
+                { "id": "part-open-cabinet", "text": "Open meter cabinet" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Heat Pump",
+      "segments": [
+        {
+          "name": "Indoor & Outdoor Feasibility",
+          "items": [
+            {
+              "id": "sample-hot-water",
+              "type": "Checkbox",
+              "title": "How is hot water supplied?",
+              "required": true,
+              "parts": [
+                { "id": "hw-tank", "text": "Hot water storage tank" },
+                { "id": "hw-instant", "text": "Instantaneous water heater" }
+              ]
+            },
+            {
+              "id": "sample-neighbour-dist",
+              "type": "Radio",
+              "title": "How far is the heat pump's location from neighbouring buildings?",
+              "required": true,
+              "parts": [
+                { "id": "dist-lt5", "text": "< 5 m" },
+                { "id": "dist-5-10", "text": "5-10 m" },
+                { "id": "dist-10-20", "text": "10-20 m" }
+              ]
+            },
+            {
+              "id": "sample-hp-photos",
+              "type": "Image",
+              "title": "Heating system photos",
+              "required": true,
+              "parts": [
+                { "id": "part-heating", "text": "Current heating system" },
+                { "id": "part-nameplate", "text": "Nameplate of the current heating system" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

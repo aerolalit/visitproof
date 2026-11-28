@@ -1,0 +1,138 @@
+{
+  "generatedAt": "2026-11-28T16:04:43.343Z",
+  "model": "gemini-3.8-flash",
+  "visits": [
+    {
+      "id": "visit-1-asbestos-cabinet",
+      "name": "Visit 1: PV + Heat Pump - Old Meter Cabinet & Asbestos Roof Trap",
+      "pipelineSeconds": 17.08,
+      "baselineSeconds": 12.73,
+      "pipelineChoiceScore": "22/23",
+      "baselineChoiceScore": "22/23",
+      "pipelineTrapScore": "13/14",
+      "baselineTrapScore": "13/14",
+      "pipelineFilled": 37,
+      "pipelineConflicts": 1,
+      "pipelineBlockers": 8,
+      "pipelineNotApplicable": 0,
+      "pipelineDroppedQuotes": 0,
+      "pipelineUnusablePhotos": 0,
+      "baselineQuotedEvidence": false,
+      "checks": [
+        {
+          "name": "Suspected asbestos roof flagged",
+          "passed": true,
+          "detail": "Detected corrugated fibre-cement / suspected asbestos"
+        },
+        {
+          "name": "Old meter cabinet replacement = Yes",
+          "passed": true,
+          "detail": "Photo + transcript agree on Yes"
+        }
+      ],
+      "honestFailures": [
+        "Roof tile type: predicted 'Other' instead of 'Frankfurt pan tile'"
+      ]
+    },
+    {
+      "id": "visit-2-conflict-glare",
+      "name": "Visit 2: PV + Heat Pump - Photo-vs-Speech Conflicts & Glare Meter Rejection",
+      "pipelineSeconds": 16.46,
+      "baselineSeconds": 11.34,
+      "pipelineChoiceScore": "22/23",
+      "baselineChoiceScore": "22/23",
+      "pipelineTrapScore": "18/19",
+      "baselineTrapScore": "18/19",
+      "pipelineFilled": 36,
+      "pipelineConflicts": 1,
+      "pipelineBlockers": 8,
+      "pipelineNotApplicable": 0,
+      "pipelineDroppedQuotes": 1,
+      "pipelineUnusablePhotos": 1,
+      "baselineQuotedEvidence": false,
+      "checks": [
+        {
+          "name": "Flash-glare meter photo rejected",
+          "passed": true,
+          "detail": "Marked unusable (glare)"
+        },
+        {
+          "name": "Photo-vs-speech meter cabinet conflict caught",
+          "passed": false,
+          "detail": "Did not mark conflict"
+        }
+      ],
+      "honestFailures": [
+        "Roof tile type: predicted 'Beaver tail' instead of 'Frankfurt pan tile'",
+        "Meter cabinet conflict between photo and speech was not flagged"
+      ]
+    },
+    {
+      "id": "visit-3-oil-to-hp-postponed-pv",
+      "name": "Visit 3: Oil Heating to Heat Pump - Postponed PV Scope & Measurement Traps",
+      "pipelineSeconds": 17.92,
+      "baselineSeconds": 10.36,
+      "pipelineChoiceScore": "23/23",
+      "baselineChoiceScore": "22/23",
+      "pipelineTrapScore": "14/14",
+      "baselineTrapScore": "13/14",
+      "pipelineFilled": 36,
+      "pipelineConflicts": 1,
+      "pipelineBlockers": 5,
+      "pipelineNotApplicable": 5,
+      "pipelineDroppedQuotes": 0,
+      "pipelineUnusablePhotos": 1,
+      "baselineQuotedEvidence": false,
+      "checks": [
+        {
+          "name": "Blurry finger-in-frame photo rejected",
+          "passed": true,
+          "detail": "Marked unusable (finger, blur, glare)"
+        },
+        {
+          "name": "Postponed PV scope marked N/A with quote",
+          "passed": true,
+          "detail": "5 items marked not_applicable"
+        },
+        {
+          "name": "Late invoice roof pitch correction (35 deg)",
+          "passed": true,
+          "detail": "Extracted: 35°"
+        }
+      ],
+      "honestFailures": []
+    },
+    {
+      "id": "visit-4-changed-checklist-conditional",
+      "name": "Visit 4: Changed Checklist - Conditional Visibility & Zero-Code-Change Adaptability",
+      "pipelineSeconds": 17.74,
+      "baselineSeconds": 13.46,
+      "pipelineChoiceScore": "22/23",
+      "baselineChoiceScore": "22/23",
+      "pipelineTrapScore": "13/14",
+      "baselineTrapScore": "13/14",
+      "pipelineFilled": 39,
+      "pipelineConflicts": 1,
+      "pipelineBlockers": 6,
+      "pipelineNotApplicable": 3,
+      "pipelineDroppedQuotes": 0,
+      "pipelineUnusablePhotos": 0,
+      "baselineQuotedEvidence": false,
+      "checks": [
+        {
+          "name": "Conditional rules hid irrelevant items (0 code changes)",
+          "passed": true,
+          "detail": "3 items hidden by checklist conditions"
+        },
+        {
+          "name": "New custom checklist item filled automatically",
+          "passed": true,
+          "detail": "Suspected asbestos or hazardous roof material?: filled"
+        }
+      ],
+      "honestFailures": [
+        "Roof tile type: predicted 'Other' instead of 'Frankfurt pan tile'"
+      ]
+    }
+  ]
+}
