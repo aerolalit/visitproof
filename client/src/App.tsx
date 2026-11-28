@@ -99,11 +99,11 @@ function formatTime(sec: number): string {
 
 function statusMeta(status: string) {
   const map: Record<string, { label: string; cls: string }> = {
-    filled: { label: "Filled", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-    missing: { label: "Missing", cls: "bg-red-50 text-red-600 border-red-200" },
-    conflict: { label: "Conflict", cls: "bg-amber-50 text-amber-800 border-amber-300" },
-    needs_human: { label: "Review", cls: "bg-amber-50 text-amber-700 border-amber-200" },
-    not_applicable: { label: "N/A", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+    filled: { label: "Filled", cls: "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" },
+    missing: { label: "Missing", cls: "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]" },
+    conflict: { label: "Conflict", cls: "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" },
+    needs_human: { label: "Review", cls: "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" },
+    not_applicable: { label: "N/A", cls: "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]" },
   };
   return map[status] ?? map.missing;
 }
@@ -127,8 +127,8 @@ function summarizeValue(item: FlatItem, res?: ItemResult): string {
 function PhotoEvidenceCard({ url, caption, box }: { url: string; caption?: string; box?: [number, number, number, number] }) {
   const validBox = box && box.length === 4 && box[3] > box[1] && box[2] > box[0];
   return (
-    <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 mb-2.5">
-      <div className="bg-slate-900 flex items-center justify-center w-full">
+    <div className="rounded-2xl overflow-hidden border border-[#E4E4DF] bg-[#F6F6F4] mb-2.5">
+      <div className="bg-[#1C1C1A] flex items-center justify-center w-full">
         <div className="relative inline-block max-w-full leading-none">
           <img src={url} alt={caption || "Visit photo"} loading="lazy" className="block max-w-full max-h-80 w-auto h-auto" />
           {validBox && (
@@ -139,14 +139,15 @@ function PhotoEvidenceCard({ url, caption, box }: { url: string; caption?: strin
                 width={box[3] - box[1]}
                 height={box[2] - box[0]}
                 vectorEffect="non-scaling-stroke"
-                className="fill-red-500/15 stroke-red-500"
+                fill="rgba(200, 55, 45, 0.16)"
+                stroke="#C8372D"
                 strokeWidth={3}
               />
             </svg>
           )}
         </div>
       </div>
-      {caption && <div className="px-3 py-2 text-xs text-slate-600">{caption}</div>}
+      {caption && <div className="px-3 py-2 text-xs text-[#5C5C57]">{caption}</div>}
     </div>
   );
 }
@@ -640,19 +641,19 @@ export default function App() {
   const progressPct = Math.max(12, Math.min(98, Math.round(((progress.photosDone + (progress.transcriptDone ? 1 : 0)) / (progress.photosTotal + 1)) * 100)));
 
   return (
-    <div className="min-h-screen bg-[#f4f6f9] text-slate-900">
+    <div className="min-h-screen bg-[#F6F6F4] text-[#141413]">
       {/* SCREEN 1: VISITS LIST (1A) */}
       {screen === "visits" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-4 py-3 flex items-center justify-between">
             <div>
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">VisitProof Copilot</div>
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">VisitProof Copilot</div>
               <h1 className="text-xl font-extrabold tracking-tight leading-tight">Site Visits</h1>
             </div>
             <button
               type="button"
               onClick={() => { setScreen("visit"); setActiveTab("proof"); }}
-              className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+              className="h-10 px-3.5 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
             >
               <BarChart3 className="w-4 h-4" />
               <span>Proof Board</span>
@@ -667,7 +668,7 @@ export default function App() {
                   type="button"
                   onClick={() => setVisitsFilter(key)}
                   className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                    visitsFilter === key ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200"
+                    visitsFilter === key ? "bg-[#141413] text-white border-[#141413]" : "bg-white text-[#5C5C57] border-[#E4E4DF]"
                   }`}
                 >
                   {key === "ALL" ? `All (${visits.length})` : key === "BLOCKED" ? "Blocked" : "Safe"}
@@ -684,45 +685,45 @@ export default function App() {
                     key={v.id}
                     type="button"
                     onClick={() => openClientVisit(v.id)}
-                    className="w-full text-left p-4 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-slate-300 active:scale-[0.99] transition space-y-3"
+                    className="w-full text-left p-4 rounded-2xl bg-white border border-[#E4E4DF] shadow-xs hover:border-[#C9C8C0] active:scale-[0.99] transition space-y-3"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                          !started ? "bg-slate-100 text-slate-500" : isGreen ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"
+                          isGreen ? "bg-[#EEF7F2] text-[#1E7F4E]" : "bg-[#F6F6F4] text-[#141413]"
                         }`}>
                           {isGreen ? <ShieldCheck className="w-5 h-5" /> : <Home className="w-5 h-5" />}
                         </div>
                         <div className="min-w-0">
                           <div className="text-[15px] font-extrabold truncate">{v.clientName}</div>
-                          <div className="text-xs text-slate-500 truncate">{v.subtitle || "Site visit"}</div>
+                          <div className="text-xs text-[#6E6D66] truncate">{v.subtitle || "Site visit"}</div>
                         </div>
                       </div>
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border shrink-0 ${
-                        !started ? "bg-slate-100 text-slate-600 border-slate-200" : isGreen ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-600 border-red-200"
+                        !started ? "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]" : isGreen ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
                       }`}>
                         {!started ? "New" : isGreen ? "Safe" : `${v.blockersCount} left`}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500 pt-2.5 border-t border-slate-100 tabular-nums">
+                    <div className="flex items-center justify-between text-xs text-[#6E6D66] pt-2.5 border-t border-[#EFEFEA] tabular-nums">
                       <span>{v.photoCount} photos · {v.readyCount}/{v.totalCount} ready</span>
-                      <span className="text-blue-600 font-bold flex items-center gap-0.5">Open <ChevronRight className="w-3.5 h-3.5" /></span>
+                      <span className="text-[#141413] font-extrabold flex items-center gap-0.5">Open <ChevronRight className="w-3.5 h-3.5" /></span>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            <div className="p-4 rounded-2xl bg-white border border-dashed border-slate-300 flex flex-wrap items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D5D4CC] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold">Testing or judging VisitProof?</div>
-                <div className="text-xs text-slate-500">Run the built-in solar &amp; heat-pump sample visit in one tap.</div>
+                <div className="text-xs text-[#6E6D66]">Run the built-in solar &amp; heat-pump sample visit in one tap.</div>
               </div>
               <button
                 type="button"
                 aria-label="Analyze sample visit"
                 onClick={() => { setHasCustomUpload(false); runAnalyze(true); }}
-                className="h-10 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                className="h-10 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>Analyze sample</span>
@@ -730,12 +731,12 @@ export default function App() {
             </div>
           </main>
 
-          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 p-3 pb-safe">
+          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-[#E4E4DF] p-3 pb-safe">
             <div className="max-w-2xl mx-auto">
               <button
                 type="button"
                 onClick={() => setNewVisitOpen(true)}
-                className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[15px] flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 active:scale-[0.98] transition"
+                className="w-full h-14 rounded-2xl bg-[#141413] hover:bg-[#262624] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 shadow-lg shadow-black/15 active:scale-[0.98] transition"
               >
                 <Plus className="w-5 h-5" />
                 <span>Start New Site Visit</span>
@@ -748,19 +749,19 @@ export default function App() {
       {/* SCREEN 2: ACTIVE CLIENT VISIT (Compact 2A + Big Touch Chrome) */}
       {screen === "visit" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2.5 flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-3 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 aria-label="Back to visits"
                 onClick={() => { setSheetOpen(false); setScreen("visits"); }}
-                className="w-11 h-11 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0 active:scale-95 transition"
+                className="w-11 h-11 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
               <div className="min-w-0">
                 <h1 className="text-[15px] font-extrabold leading-tight truncate">{data?.activeVisit?.clientName || "Site Visit"}</h1>
-                <div className="text-xs text-slate-500 truncate">{data?.meetingName || data?.activeVisit?.subtitle || "Site visit"}</div>
+                <div className="text-xs text-[#6E6D66] truncate">{data?.meetingName || data?.activeVisit?.subtitle || "Site visit"}</div>
               </div>
             </div>
             <button
@@ -768,39 +769,39 @@ export default function App() {
               onClick={speakBlockers}
               disabled={speaking}
               aria-label="Speak blockers aloud"
-              className="w-11 h-11 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50"
+              className="w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50"
             >
               <Volume2 className="w-5 h-5" />
             </button>
           </header>
 
           {(analyzing || data?.running) && (
-            <div className="sticky top-[64px] z-20 bg-blue-50 border-b border-blue-200 px-4 py-2 text-xs font-bold text-blue-800">
+            <div className="sticky top-[64px] z-20 bg-[#EFEFEA] border-b border-[#E4E4DF] px-4 py-2 text-xs font-bold text-[#141413]">
               <div className="flex justify-between mb-1.5 tabular-nums">
                 <span>{progress.photosTotal > 0 ? `Photos ${progress.photosDone}/${progress.photosTotal} · ` : ""}{progress.transcriptDone ? "Transcript done" : "Analyzing visit..."}</span>
                 <span>{elapsedSec}s</span>
               </div>
-              <div className="h-1.5 rounded-full bg-blue-200 overflow-hidden">
-                <div className="h-full bg-blue-600 rounded-full transition-all duration-300" style={{ width: `${progressPct}%` }} />
+              <div className="h-1.5 rounded-full bg-[#D5D4CC] overflow-hidden">
+                <div className="h-full bg-[#141413] rounded-full transition-all duration-300" style={{ width: `${progressPct}%` }} />
               </div>
             </div>
           )}
 
           <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 pt-3.5 pb-40 lg:pb-24">
             {/* Desktop Tabs */}
-            <nav className="hidden lg:inline-flex bg-slate-200/80 p-1 rounded-2xl gap-1 mb-4">
+            <nav className="hidden lg:inline-flex bg-[#EFEFEA] p-1 rounded-2xl gap-1 mb-4 border border-[#E4E4DF]">
               {([
-                ["gate", "Gate", blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-red-600 text-white" : "bg-emerald-600 text-white"],
-                ["checklist", "Checklist", `${metrics.ready}/${metrics.total}`, "bg-slate-900/10 text-slate-800"],
-                ["flags", "Flags", String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-red-600 text-white" : "bg-slate-900/10 text-slate-800"],
-                ["proof", "Proof Board", String(proofVisits.length), "bg-slate-900/10 text-slate-800"],
+                ["gate", "Gate", blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-[#C8372D] text-white" : "bg-[#1E7F4E] text-white"],
+                ["checklist", "Checklist", `${metrics.ready}/${metrics.total}`, "bg-[#E4E4DF] text-[#141413]"],
+                ["flags", "Flags", String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-[#C8372D] text-white" : "bg-[#E4E4DF] text-[#141413]"],
+                ["proof", "Proof Board", String(proofVisits.length), "bg-[#E4E4DF] text-[#141413]"],
               ] as const).map(([id, label, badge, badgeCls]) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
                   className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition ${
-                    activeTab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                    activeTab === id ? "bg-white text-[#141413] shadow-xs" : "text-[#6E6D66] hover:text-[#141413]"
                   }`}
                 >
                   <span>{label}</span>
@@ -814,9 +815,9 @@ export default function App() {
                 {/* TAB: GATE */}
                 {activeTab === "gate" && (
                   <>
-                    {/* Compact Gate Strip */}
+                    {/* Compact Gate Strip: ONLY Vivid Semantic Pigment */}
                     <section className={`rounded-2xl px-4 py-3 text-white shadow-sm transition-colors duration-300 ${
-                      blockers.length > 0 ? "bg-gradient-to-br from-red-600 to-red-700" : "bg-gradient-to-br from-emerald-600 to-emerald-700"
+                      blockers.length > 0 ? "bg-[#C8372D]" : "bg-[#1E7F4E]"
                     }`}>
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -844,22 +845,22 @@ export default function App() {
                             key={p.id}
                             src={p.url}
                             alt={p.file}
-                            className={`w-14 h-14 rounded-xl object-cover shrink-0 border-2 bg-slate-900 ${p.usable ? "border-slate-200" : "border-red-500 opacity-70"}`}
+                            className={`w-14 h-14 rounded-xl object-cover shrink-0 border-2 bg-[#1C1C1A] ${p.usable ? "border-[#E4E4DF]" : "border-[#C8372D] opacity-70"}`}
                           />
                         ))}
                       </div>
                     )}
 
                     {/* Blockers */}
-                    <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
                       <div className="flex items-center justify-between">
                         <h3 className="text-[15px] font-extrabold">Blockers</h3>
-                        <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{blockers.length}</span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
                       </div>
 
                       {blockers.length === 0 ? (
-                        <div className="py-6 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
-                          <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                        <div className="py-6 text-center text-sm text-[#6E6D66] flex flex-col items-center gap-2">
+                          <CheckCircle2 className="w-8 h-8 text-[#1E7F4E]" />
                           <span>No blockers remaining. You are clear to leave.</span>
                         </div>
                       ) : (
@@ -869,7 +870,7 @@ export default function App() {
                               type="button"
                               onClick={() => setOwnerFilter("ALL")}
                               className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                                ownerGroups.activeOwner === "ALL" ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                                ownerGroups.activeOwner === "ALL" ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
                               }`}
                             >
                               All ({blockers.length})
@@ -880,7 +881,7 @@ export default function App() {
                                 type="button"
                                 onClick={() => setOwnerFilter(owner)}
                                 className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                                  ownerGroups.activeOwner === owner ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                                  ownerGroups.activeOwner === owner ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
                                 }`}
                               >
                                 {owner} ({ownerGroups.counts.get(owner)})
@@ -890,27 +891,27 @@ export default function App() {
 
                           {[...ownerGroups.grouped.entries()].map(([owner, list]) => (
                             <div key={owner} className="space-y-2.5">
-                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{owner} ({list.length})</div>
+                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">{owner} ({list.length})</div>
                               {list.map((b, idx) => {
                                 const item = maps.itemById.get(b.itemId);
                                 const isPhoto = b.kind === "photo" || item?.type === "Image";
                                 return (
-                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-slate-200 border-l-4 border-l-red-500 shadow-xs space-y-2.5">
+                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-[#E4E4DF] border-l-4 border-l-[#C8372D] shadow-xs space-y-2.5">
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="text-sm font-extrabold leading-snug">{b.title}</div>
                                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
-                                        b.kind === "conflict" ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-red-50 text-red-600 border-red-200"
+                                        b.kind === "conflict" ? "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
                                       }`}>
                                         {b.kind}
                                       </span>
                                     </div>
-                                    <div className="text-xs text-slate-500">{b.reason}</div>
+                                    <div className="text-xs text-[#6E6D66]">{b.reason}</div>
                                     <div className="flex gap-2">
                                       {isPhoto && (
                                         <button
                                           type="button"
                                           onClick={() => openQrCapture(b.itemId, b.partId, b.title)}
-                                          className="flex-1 h-11 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                                          className="flex-1 h-11 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
                                         >
                                           <Camera className="w-4 h-4" />
                                           <span>Take photo</span>
@@ -920,7 +921,7 @@ export default function App() {
                                         type="button"
                                         onClick={() => openDetail(b.itemId)}
                                         className={`h-11 px-4 rounded-xl text-xs font-bold active:scale-95 transition ${
-                                          isPhoto ? "bg-slate-100 text-slate-800" : "flex-1 bg-slate-900 text-white"
+                                          isPhoto ? "bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413]" : "flex-1 bg-[#141413] text-white"
                                         }`}
                                       >
                                         Answer
@@ -929,7 +930,7 @@ export default function App() {
                                         <button
                                           type="button"
                                           onClick={() => { setNaModal({ itemId: b.itemId, title: b.title }); setNaReason(""); }}
-                                          className="h-11 px-3.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold active:scale-95 transition"
+                                          className="h-11 px-3.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold active:scale-95 transition"
                                         >
                                           N/A
                                         </button>
@@ -948,10 +949,10 @@ export default function App() {
 
                 {/* TAB: CHECKLIST */}
                 {activeTab === "checklist" && (
-                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                  <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-[15px] font-extrabold">Checklist &amp; Evidence</h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{checklistBlocks.total}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{checklistBlocks.total}</span>
                     </div>
                     <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                       {([
@@ -965,7 +966,7 @@ export default function App() {
                           type="button"
                           onClick={() => setChecklistFilter(key)}
                           className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-                            checklistFilter === key ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                            checklistFilter === key ? "bg-[#141413] text-white border-[#141413]" : "bg-[#F6F6F4] text-[#5C5C57] border-[#E4E4DF]"
                           }`}
                         >
                           {label}
@@ -977,20 +978,20 @@ export default function App() {
                       {checklistBlocks.blocks.map((blk) => {
                         const isOpen = openBlocks[blk.key] ?? (blk.ready < blk.total || checklistFilter !== "ALL");
                         return (
-                          <div key={blk.key} className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50">
+                          <div key={blk.key} className="rounded-2xl border border-[#E4E4DF] overflow-hidden bg-[#F6F6F4]">
                             <button
                               type="button"
                               onClick={() => setOpenBlocks((prev) => ({ ...prev, [blk.key]: !isOpen }))}
                               className="w-full min-h-[52px] px-4 py-3 bg-white flex items-center justify-between text-left font-extrabold text-sm"
                             >
                               <span>{blk.name}</span>
-                              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-bold tabular-nums">{blk.ready}/{blk.total}</span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-bold tabular-nums">{blk.ready}/{blk.total}</span>
                             </button>
                             {isOpen && (
-                              <div className="p-2.5 border-t border-slate-200 space-y-2">
+                              <div className="p-2.5 border-t border-[#E4E4DF] space-y-2">
                                 {[...blk.segments.entries()].map(([segName, segItems]) => (
                                   <div key={segName} className="space-y-2">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-1 pt-1">{segName}</div>
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770] px-1 pt-1">{segName}</div>
                                     {segItems.map((item) => {
                                       const res = maps.resultById.get(item.id);
                                       const st = statusMeta(res?.status ?? "missing");
@@ -1000,14 +1001,14 @@ export default function App() {
                                           type="button"
                                           onClick={() => openDetail(item.id)}
                                           className={`w-full text-left p-3.5 rounded-xl bg-white border transition space-y-1 ${
-                                            selectedItemId === item.id ? "border-blue-600 ring-2 ring-blue-100" : "border-slate-200 hover:border-slate-300"
+                                            selectedItemId === item.id ? "border-[#141413] ring-2 ring-[#141413]/15" : "border-[#E4E4DF] hover:border-[#C9C8C0]"
                                           }`}
                                         >
                                           <div className="flex items-start justify-between gap-2">
                                             <span className="text-sm font-bold leading-snug">{item.title}</span>
                                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${st.cls}`}>{st.label}</span>
                                           </div>
-                                          <div className="text-xs text-slate-500">{summarizeValue(item, res)}</div>
+                                          <div className="text-xs text-[#6E6D66]">{summarizeValue(item, res)}</div>
                                         </button>
                                       );
                                     })}
@@ -1024,22 +1025,22 @@ export default function App() {
 
                 {/* TAB: FLAGS */}
                 {activeTab === "flags" && (
-                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                  <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-[15px] font-extrabold">Risk Flags &amp; Conflicts</h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{data?.flags.length ?? 0}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{data?.flags.length ?? 0}</span>
                     </div>
                     {(data?.flags.length ?? 0) === 0 ? (
-                      <div className="py-6 text-center text-sm text-slate-500">No risk flags raised yet.</div>
+                      <div className="py-6 text-center text-sm text-[#6E6D66]">No risk flags raised yet.</div>
                     ) : (
                       data!.flags.map((f, idx) => (
-                        <div key={idx} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div key={idx} className="p-3.5 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
                           <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                            f.level === "high" ? "bg-red-50 text-red-600 border-red-200" : f.level === "medium" ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-blue-50 text-blue-700 border-blue-200"
+                            f.level === "high" ? "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]" : f.level === "medium" ? "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" : "bg-white text-[#5C5C57] border-[#E4E4DF]"
                           }`}>
                             {f.level}
                           </span>
-                          <p className="text-sm text-slate-800">{f.text}</p>
+                          <p className="text-sm text-[#141413]">{f.text}</p>
                           {f.itemIds.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
                               {f.itemIds.map((id) => (
@@ -1047,7 +1048,7 @@ export default function App() {
                                   key={id}
                                   type="button"
                                   onClick={() => openDetail(id)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700"
+                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E4E4DF] text-xs font-bold text-[#141413]"
                                 >
                                   {maps.itemById.get(id)?.title || id}
                                 </button>
@@ -1067,29 +1068,29 @@ export default function App() {
 
                 {/* TAB: PROOF BOARD */}
                 {activeTab === "proof" && (
-                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                  <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{proofVisits.length}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{proofVisits.length}</span>
                     </div>
-                    <p className="text-xs text-slate-500">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+                    <p className="text-xs text-[#6E6D66]">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {proofVisits.map((v) => (
-                        <div key={v.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div key={v.id} className="p-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
                           <div className="text-sm font-extrabold">{v.name}</div>
-                          <div className="text-xs text-slate-600 tabular-nums">
+                          <div className="text-xs text-[#5C5C57] tabular-nums">
                             Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {v.checks.map((c, i) => (
                               <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                                c.passed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-600 border-red-200"
+                                c.passed ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
                               }`}>
                                 {c.passed ? "PASS" : "MISS"}: {c.name}
                               </span>
                             ))}
                           </div>
-                          <div className={`text-xs ${v.honestFailures.length > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                          <div className={`text-xs ${v.honestFailures.length > 0 ? "text-[#C8372D]" : "text-[#1E7F4E]"}`}>
                             {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
                           </div>
                         </div>
@@ -1105,17 +1106,17 @@ export default function App() {
                   {sheetOpen && (
                     <div
                       onClick={() => setSheetOpen(false)}
-                      className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[2px] lg:hidden"
+                      className="fixed inset-0 z-40 bg-[#141413]/45 backdrop-blur-[2px] lg:hidden"
                     />
                   )}
                   <aside
-                    className={`bg-white border-slate-200 lg:sticky lg:top-20 lg:max-h-[calc(100vh-160px)] lg:overflow-y-auto lg:rounded-2xl lg:border lg:p-4 lg:shadow-sm
+                    className={`bg-white border-[#E4E4DF] lg:sticky lg:top-20 lg:max-h-[calc(100vh-160px)] lg:overflow-y-auto lg:rounded-2xl lg:border lg:p-4 lg:shadow-xs
                       max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-50 max-lg:max-h-[88dvh] max-lg:overflow-y-auto max-lg:rounded-t-3xl max-lg:p-4 max-lg:pb-8 max-lg:shadow-2xl max-lg:transition-transform max-lg:duration-200
                       ${sheetOpen ? "max-lg:translate-y-0" : "max-lg:translate-y-full max-lg:pointer-events-none"}`}
                   >
-                    <div className="w-11 h-1 rounded-full bg-slate-300 mx-auto mb-3 lg:hidden" />
+                    <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto mb-3 lg:hidden" />
                     {!selectedItem ? (
-                      <div className="py-10 text-center text-sm text-slate-500">Tap any blocker or checklist item to inspect evidence or edit.</div>
+                      <div className="py-10 text-center text-sm text-[#6E6D66]">Tap any blocker or checklist item to inspect evidence or edit.</div>
                     ) : (
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
@@ -1125,24 +1126,24 @@ export default function App() {
                             </span>
                             <h3 className="text-base font-extrabold mt-1">{selectedItem.title}</h3>
                           </div>
-                          <button type="button" onClick={() => setSheetOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center shrink-0">
+                          <button type="button" onClick={() => setSheetOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
                             <X className="w-4 h-4" />
                           </button>
                         </div>
 
-                        {selectedItem.description && <p className="text-xs text-slate-500">{selectedItem.description}</p>}
+                        {selectedItem.description && <p className="text-xs text-[#6E6D66]">{selectedItem.description}</p>}
                         {selectedResult?.note && (
-                          <div className="p-2.5 rounded-xl bg-slate-50 border-l-4 border-l-blue-600 text-xs text-slate-700">{selectedResult.note}</div>
+                          <div className="p-2.5 rounded-xl bg-[#F6F6F4] border-l-4 border-l-[#141413] text-xs text-[#141413]">{selectedResult.note}</div>
                         )}
 
                         {/* Quotes */}
                         {(selectedResult?.evidence ?? []).filter((e) => e.kind === "quote").map((q, i) =>
                           q.kind === "quote" ? (
-                            <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                              <div className="font-extrabold text-blue-700 tabular-nums">
+                            <div key={i} className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs space-y-1">
+                              <div className="font-extrabold text-[#141413] tabular-nums">
                                 {formatTime(q.timeSeconds)} · {data?.segments[q.segmentIndex]?.speaker || "Speaker"}
                               </div>
-                              <div className="text-slate-700">"{q.quote}"</div>
+                              <div className="text-[#5C5C57]">"{q.quote}"</div>
                             </div>
                           ) : null
                         )}
@@ -1155,17 +1156,17 @@ export default function App() {
                         })}
 
                         {/* Edit Controls */}
-                        <div className="pt-3 border-t border-slate-200 space-y-2.5">
-                          <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Edit or override</div>
+                        <div className="pt-3 border-t border-[#E4E4DF] space-y-2.5">
+                          <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">Edit or override</div>
                           {selectedItem.type === "Image" ? (
                             <div className="space-y-2">
                               {(selectedItem.parts.length > 0 ? selectedItem.parts : [{ id: "", text: selectedItem.title }]).map((part) => (
-                                <div key={part.id || "main"} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                                <div key={part.id || "main"} className="p-3 rounded-xl border border-[#E4E4DF] flex items-center justify-between gap-2">
                                   <span className="text-xs font-bold">{part.text}</span>
                                   <button
                                     type="button"
                                     onClick={() => openQrCapture(selectedItem.id, part.id || null, part.text)}
-                                    className="h-10 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5"
+                                    className="h-10 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5"
                                   >
                                     <Camera className="w-4 h-4" />
                                     <span>Take photo</span>
@@ -1175,7 +1176,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
-                                className="w-full h-11 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                                className="w-full h-11 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold"
                               >
                                 Mark Not Applicable
                               </button>
@@ -1193,11 +1194,11 @@ export default function App() {
                                       else setEditPartIds((prev) => (prev.includes(part.id) ? prev.filter((x) => x !== part.id) : [...prev, part.id]));
                                     }}
                                     className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left text-sm font-semibold flex items-center justify-between transition ${
-                                      checked ? "bg-blue-50 border-blue-600 text-blue-800" : "bg-white border-slate-200 text-slate-800"
+                                      checked ? "bg-[#141413] border-[#141413] text-white" : "bg-white border-[#E4E4DF] text-[#141413]"
                                     }`}
                                   >
                                     <span>{part.text}</span>
-                                    {checked && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
+                                    {checked && <CheckCircle2 className="w-4 h-4 text-white shrink-0" />}
                                   </button>
                                 );
                               })}
@@ -1205,14 +1206,14 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => submitOverride({ itemId: selectedItem.id, partIds: editPartIds })}
-                                  className="flex-1 h-12 rounded-xl bg-slate-900 text-white text-sm font-extrabold"
+                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold"
                                 >
                                   Save &amp; Clear
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
-                                  className="h-12 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold"
+                                  className="h-12 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-sm font-bold"
                                 >
                                   N/A
                                 </button>
@@ -1225,20 +1226,20 @@ export default function App() {
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
                                 placeholder="Enter answer..."
-                                className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+                                className="w-full rounded-xl border border-[#D5D4CC] p-3 text-sm"
                               />
                               <div className="flex gap-2">
                                 <button
                                   type="button"
                                   onClick={() => submitOverride({ itemId: selectedItem.id, text: editText.trim() })}
-                                  className="flex-1 h-12 rounded-xl bg-slate-900 text-white text-sm font-extrabold"
+                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold"
                                 >
                                   Save &amp; Clear
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
-                                  className="h-12 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold"
+                                  className="h-12 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-sm font-bold"
                                 >
                                   N/A
                                 </button>
@@ -1254,10 +1255,10 @@ export default function App() {
             </div>
           </main>
 
-          {/* BIG TOUCH-FRIENDLY BOTTOM CHROME (Capture Dock + 4-Icon Tab Bar) */}
-          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.08)] pb-safe">
+          {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME */}
+          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe">
             <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
-              <label className="relative overflow-hidden w-[50px] h-[50px] rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition" title="Snap site photo">
+              <label className="relative overflow-hidden w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition" title="Snap site photo">
                 <Camera className="w-5 h-5" />
                 <input
                   type="file"
@@ -1271,8 +1272,8 @@ export default function App() {
                 type="button"
                 onClick={toggleVoiceNote}
                 title="Record conversation"
-                className={`w-[50px] h-[50px] rounded-2xl text-white flex items-center justify-center shrink-0 active:scale-95 transition ${
-                  recording ? "bg-slate-900 ring-4 ring-red-400/50" : "bg-red-600"
+                className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
+                  recording ? "bg-[#C8372D] border-[#C8372D] text-white ring-4 ring-[#C8372D]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
                 }`}
               >
                 {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
@@ -1281,7 +1282,7 @@ export default function App() {
                 type="button"
                 onClick={() => setUploadOpen(true)}
                 title="Import files"
-                className="w-[50px] h-[50px] rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0 active:scale-95 transition"
+                className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
               >
                 <Paperclip className="w-5 h-5" />
               </button>
@@ -1290,26 +1291,26 @@ export default function App() {
                 disabled={analyzing}
                 aria-label="Analyze visit"
                 onClick={() => runAnalyze(false)}
-                className="flex-1 h-[50px] rounded-2xl bg-slate-900 text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+                className="flex-1 h-[50px] rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
               >
                 <ShieldCheck className="w-5 h-5" />
                 <span>{analyzing ? "Checking..." : "Check Visit"}</span>
               </button>
             </div>
 
-            <nav className="lg:hidden grid grid-cols-4 gap-1 px-2 py-1.5 border-t border-slate-200">
+            <nav className="lg:hidden grid grid-cols-4 gap-1 px-2 py-1.5 border-t border-[#EFEFEA]">
               {([
-                ["gate", "Gate", Shield, blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-red-600 text-white" : "bg-emerald-600 text-white"],
-                ["checklist", "Checklist", CheckCircle2, `${metrics.ready}/${metrics.total}`, "bg-slate-200 text-slate-800"],
-                ["flags", "Flags", Flag, String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-red-600 text-white" : "bg-slate-200 text-slate-800"],
-                ["proof", "Proof", BarChart3, String(proofVisits.length), "bg-slate-200 text-slate-800"],
+                ["gate", "Gate", Shield, blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-[#C8372D] text-white" : "bg-[#1E7F4E] text-white"],
+                ["checklist", "Checklist", CheckCircle2, `${metrics.ready}/${metrics.total}`, "bg-[#EFEFEA] text-[#141413]"],
+                ["flags", "Flags", Flag, String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-[#C8372D] text-white" : "bg-[#EFEFEA] text-[#141413]"],
+                ["proof", "Proof", BarChart3, String(proofVisits.length), "bg-[#EFEFEA] text-[#141413]"],
               ] as const).map(([id, label, Icon, badge, badgeCls]) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
                   className={`relative min-h-[58px] rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-bold transition ${
-                    activeTab === id ? "bg-blue-50 text-blue-600" : "text-slate-500"
+                    activeTab === id ? "bg-[#EFEFEA] text-[#141413]" : "text-[#787770]"
                   }`}
                 >
                   <Icon className="w-[22px] h-[22px]" />
@@ -1326,72 +1327,72 @@ export default function App() {
 
       {/* NEW VISIT MODAL */}
       {newVisitOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
           <form onSubmit={createVisit} className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold">Start New Site Visit</h3>
-              <button type="button" onClick={() => setNewVisitOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => setNewVisitOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-700">Client or Property Name</label>
-              <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} required placeholder="e.g. Weber House, Hauptstr. 12" className="w-full h-12 rounded-xl border border-slate-300 px-3.5 text-sm" />
+              <label className="text-xs font-bold text-[#5C5C57]">Client or Property Name</label>
+              <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} required placeholder="e.g. Weber House, Hauptstr. 12" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-sm" />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-700">Project Scope</label>
-              <input value={newClientSub} onChange={(e) => setNewClientSub(e.target.value)} placeholder="e.g. Oil boiler to Heat pump" className="w-full h-12 rounded-xl border border-slate-300 px-3.5 text-sm" />
+              <label className="text-xs font-bold text-[#5C5C57]">Project Scope</label>
+              <input value={newClientSub} onChange={(e) => setNewClientSub(e.target.value)} placeholder="e.g. Oil boiler to Heat pump" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-sm" />
             </div>
-            <button type="submit" className="w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm">Create &amp; Open Visit</button>
+            <button type="submit" className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Create &amp; Open Visit</button>
           </form>
         </div>
       )}
 
       {/* IMPORT MODAL */}
       {uploadOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold">Import Visit Files</h3>
-              <button type="button" onClick={() => setUploadOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => setUploadOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold">
               {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} transcript segments loaded
             </div>
-            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-slate-300 bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
+            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
               <span>Import transcript (.json)</span>
               <input type="file" accept=".json,application/json" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) uploadTranscript(e.target.files[0]); e.target.value = ""; }} />
             </label>
-            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-slate-300 bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
+            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
               <span>Import photos (JPEG / PNG)</span>
               <input type="file" accept="image/jpeg,image/png,image/*" multiple className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.length) uploadPhotos(e.target.files); e.target.value = ""; }} />
             </label>
-            <button type="button" onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm">Analyze visit now</button>
+            <button type="button" onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Analyze visit now</button>
           </div>
         </div>
       )}
 
       {/* QR CAPTURE MODAL */}
       {qrModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold truncate">{qrModal.title}</h3>
-              <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
             {qrModal.loading ? (
-              <div className="py-8 text-center text-sm text-slate-500">Generating capture link...</div>
+              <div className="py-8 text-center text-sm text-[#6E6D66]">Generating capture link...</div>
             ) : (
-              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-2">
+              <div className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2">
                 {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-52 h-52 rounded-xl bg-white p-2" />}
-                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-blue-600 break-all text-center">{qrModal.url}</a>}
+                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
               </div>
             )}
-            <label className="relative overflow-hidden w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer">
+            <label className="relative overflow-hidden w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer">
               <Camera className="w-4 h-4" />
               <span>Open camera on this device</span>
               <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
             </label>
             {qrModal.status && (
-              <div className="p-3 rounded-xl bg-slate-100 text-xs font-bold text-center text-slate-800">{qrModal.status}</div>
+              <div className="p-3 rounded-xl bg-[#F6F6F4] text-xs font-bold text-center text-[#141413]">{qrModal.status}</div>
             )}
           </div>
         </div>
@@ -1399,7 +1400,7 @@ export default function App() {
 
       {/* N/A MODAL */}
       {naModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1411,7 +1412,7 @@ export default function App() {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold truncate">Not applicable: {naModal.title}</h3>
-              <button type="button" onClick={() => setNaModal(null)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => setNaModal(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
             <textarea
               rows={3}
@@ -1419,17 +1420,17 @@ export default function App() {
               value={naReason}
               onChange={(e) => setNaReason(e.target.value)}
               placeholder="Why does this item not apply?"
-              className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+              className="w-full rounded-xl border border-[#D5D4CC] p-3 text-sm"
             />
-            <button type="submit" className="w-full h-12 rounded-xl bg-slate-900 text-white font-extrabold text-sm">Save as N/A</button>
+            <button type="submit" className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Save as N/A</button>
           </form>
         </div>
       )}
 
       {/* TOAST */}
       {toast && (
-        <div className="fixed bottom-36 lg:bottom-20 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white px-4 py-2.5 rounded-full text-xs font-bold shadow-xl flex items-center gap-2 max-w-[90vw]">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+        <div className="fixed bottom-36 lg:bottom-20 left-1/2 -translate-x-1/2 z-[60] bg-[#141413] text-white px-4 py-2.5 rounded-full text-xs font-bold shadow-xl flex items-center gap-2 max-w-[90vw]">
+          <AlertTriangle className="w-3.5 h-3.5 text-[#E8C58E] shrink-0" />
           <span className="truncate">{toast}</span>
         </div>
       )}
