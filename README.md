@@ -2,6 +2,8 @@
 
 **"Can I leave?"** Site visit copilot for solar and heat pump installers (Big Berlin Hack 2026, Reonic track).
 
+**Live demo (Google Cloud Run, `europe-west3`):** https://visitproof-728129504519.europe-west3.run.app
+
 VisitProof takes unsorted site-visit photos and a conversation transcript (plus optional on-site voice notes), fills any Reonic-schema checklist with grounded evidence, and tells the consultant on their phone whether they are clear to leave. A wrong, blurry, or incomplete retake is refused on the spot with a plain reason.
 
 ## Key Features
