@@ -33,6 +33,7 @@ import {
 } from "./security.ts";
 import { VisitState, type StoredPhoto } from "./state.ts";
 import { VisitManager } from "./visits.ts";
+import { attachVoiceWebSocket } from "./voice-ws.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -1023,6 +1024,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
     }
   });
 
+  attachVoiceWebSocket(server, manager, adminToken);
   return server;
 }
 

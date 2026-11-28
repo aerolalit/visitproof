@@ -16,6 +16,8 @@ import {
   Link2,
   Mic,
   Paperclip,
+  Phone,
+  PhoneOff,
   Play,
   Plus,
   Send,
@@ -27,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { downscaleToJpeg, encodeWav16k } from "./lib/media.ts";
+import { downsampleToPcm24k, PcmStreamPlayer, voiceWsUrl } from "./lib/voice-stream.ts";
 
 type Evidence =
   | { kind: "quote"; segmentIndex: number; timeSeconds: number; quote: string }
@@ -218,7 +221,19 @@ export default function App() {
   const [askPendingQuestion, setAskPendingQuestion] = useState<string | null>(null);
   const [askInput, setAskInput] = useState("");
   const [askHistory, setAskHistory] = useState<{ id: string; question: string; answer: string; audioBase64?: string | null }[]>([]);
+  const [callMode, setCallMode] = useState(false);
+  const [callState, setCallState] = useState<"connecting" | "listening" | "thinking" | "speaking">("connecting");
+  const [callLiveText, setCallLiveText] = useState("");
   const askScrollRef = useRef<HTMLDivElement | null>(null);
+  const pcmPlayerRef = useRef<PcmStreamPlayer | null>(null);
+  const callSessionRef = useRef<{
+    ws: WebSocket;
+    stream: MediaStream;
+    ctx: AudioContext;
+    source: MediaStreamAudioSourceNode;
+    processor: ScriptProcessorNode;
+    gain: GainNode;
+  } | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [burstShots, setBurstShots] = useState<{ id: string; preview: string; status: "uploading" | "ok" | "flagged"; note?: string }[]>([]);
@@ -236,15 +251,13 @@ export default function App() {
   const lastVisitsJson = useRef("");
   const toastTimer = useRef<number | null>(null);
   const recorderRef = useRef<{
+    ws: WebSocket | null;
     stream: MediaStream;
     ctx: AudioContext;
     source: MediaStreamAudioSourceNode;
     processor: ScriptProcessorNode;
     gain: GainNode;
     chunks: Float32Array[];
-    recognition?: { stop: () => void } | null;
-    chunkTimer?: number | null;
-    chunkBusy?: boolean;
   } | null>(null);
   const askRecorderRef = useRef<{
     stream: MediaStream;
@@ -780,11 +793,137 @@ export default function App() {
     }
   };
 
+  const stopCallMode = useCallback(() => {
+    const sess = callSessionRef.current;
+    callSessionRef.current = null;
+    if (sess) {
+      try {
+        sess.processor.disconnect();
+        sess.source.disconnect();
+        sess.gain.disconnect();
+        sess.stream.getTracks().forEach((t) => t.stop());
+        void sess.ctx.close().catch(() => {});
+        if (sess.ws.readyState === WebSocket.OPEN || sess.ws.readyState === WebSocket.CONNECTING) {
+          sess.ws.close();
+        }
+      } catch { /* ignore */ }
+    }
+    pcmPlayerRef.current?.stop();
+    setCallMode(false);
+    setCallLiveText("");
+    setCallState("connecting");
+  }, []);
+
+  const startCallMode = async () => {
+    if (callSessionRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast("Microphone is not supported in this browser", "warn");
+      return;
+    }
+    stopSpeaking();
+    void stopAskRecorder();
+
+    if (!pcmPlayerRef.current) pcmPlayerRef.current = new PcmStreamPlayer();
+    pcmPlayerRef.current.prime();
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+
+      const ws = new WebSocket(voiceWsUrl("call"));
+      ws.binaryType = "arraybuffer";
+
+      setCallMode(true);
+      setCallState("connecting");
+      setCallLiveText("");
+
+      ws.onmessage = (ev) => {
+        let msg: { type?: string; text?: string; question?: string; answer?: string; audio?: string; sampleRate?: number; message?: string };
+        try {
+          msg = JSON.parse(String(ev.data)) as typeof msg;
+        } catch {
+          return;
+        }
+        if (msg.type === "ready" || msg.type === "interrupted") {
+          setCallState("listening");
+          setCallLiveText("");
+        } else if (msg.type === "transcript" && typeof msg.text === "string") {
+          setCallState("listening");
+          setCallLiveText(msg.text);
+        } else if (msg.type === "thinking") {
+          setCallState("thinking");
+          if (msg.question) setCallLiveText(msg.question);
+        } else if (msg.type === "answer" && msg.answer) {
+          setCallState("speaking");
+          setCallLiveText(msg.answer);
+          setAskHistory((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              question: msg.question || "Voice question",
+              answer: msg.answer!,
+              audioBase64: null,
+            },
+          ]);
+        } else if (msg.type === "audio" && msg.audio) {
+          setCallState("speaking");
+          pcmPlayerRef.current?.enqueueBase64Pcm(msg.audio, msg.sampleRate || 24000);
+        } else if (msg.type === "audio_end") {
+          setCallState("listening");
+          setCallLiveText("");
+        } else if (msg.type === "error") {
+          showToast(msg.message || "Live voice error", "warn");
+        }
+      };
+
+      ws.onerror = () => {
+        showToast("Live call connection error", "warn");
+        stopCallMode();
+      };
+      ws.onclose = () => {
+        if (callSessionRef.current?.ws === ws) {
+          stopCallMode();
+        }
+      };
+
+      processor.onaudioprocess = (ev) => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const pcm = downsampleToPcm24k(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
+        ws.send(pcm.buffer);
+      };
+
+      source.connect(processor);
+      processor.connect(gain);
+      gain.connect(ctx.destination);
+      callSessionRef.current = { ws, stream, ctx, source, processor, gain };
+    } catch {
+      showToast("Microphone access denied", "warn");
+      stopCallMode();
+    }
+  };
+
+  const interruptCall = () => {
+    pcmPlayerRef.current?.stop();
+    const ws = callSessionRef.current?.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "interrupt" }));
+    }
+    setCallState("listening");
+    setCallLiveText("");
+  };
+
   const closeAskSheet = useCallback(() => {
+    stopCallMode();
     void stopAskRecorder();
     stopSpeaking();
     setAskOpen(false);
-  }, [stopSpeaking]);
+  }, [stopCallMode, stopSpeaking]);
 
   useEffect(() => {
     if (askOpen && askScrollRef.current) {
@@ -863,40 +1002,101 @@ export default function App() {
     }
   };
 
-  const cleanupRecorder = async () => {
+  const cleanupRecorder = async (closeSocket = true) => {
     const rec = recorderRef.current;
     if (!rec) return null;
     recorderRef.current = null;
     setRecording(false);
-    if (rec.chunkTimer) window.clearInterval(rec.chunkTimer);
-    try {
-      rec.recognition?.stop();
-    } catch { /* ignore */ }
     rec.processor.disconnect();
     rec.source.disconnect();
     rec.gain.disconnect();
     rec.stream.getTracks().forEach((t) => t.stop());
     const sampleRate = rec.ctx.sampleRate;
     await rec.ctx.close().catch(() => {});
-    return { chunks: rec.chunks, sampleRate };
+    if (closeSocket && rec.ws) {
+      try {
+        rec.ws.close();
+      } catch { /* ignore */ }
+    }
+    return { chunks: rec.chunks, sampleRate, ws: rec.ws };
   };
 
   const cancelVoiceNote = async () => {
-    await cleanupRecorder();
+    await cleanupRecorder(true);
     setLiveTranscript("");
-    showToast("Recording cancelled");
+    showToast("Recording cancelled", "warn");
   };
 
   const toggleVoiceNote = async () => {
     if (transcribing) return;
     if (recorderRef.current) {
-      const recorded = await cleanupRecorder();
-      if (!recorded || recorded.chunks.length === 0) {
+      const recorded = await cleanupRecorder(false);
+      if (!recorded) {
         setLiveTranscript("");
         return;
       }
       setTranscribing(true);
-      showToast("Finalizing with Gradium & updating checklist...");
+
+      // Fast path: if Gradium streaming WS is open, let server save the already-transcribed text immediately!
+      if (recorded.ws && recorded.ws.readyState === WebSocket.OPEN) {
+        const ws = recorded.ws;
+        let resolved = false;
+        const done = new Promise<boolean>((resolve) => {
+          const timer = window.setTimeout(() => {
+            if (!resolved) {
+              resolved = true;
+              try { ws.close(); } catch { /* ignore */ }
+              resolve(false);
+            }
+          }, 15_000);
+          ws.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(String(ev.data)) as { type?: string; text?: string; state?: PublicState; message?: string };
+              if (msg.type === "transcript" && msg.text) {
+                setLiveTranscript(msg.text);
+              } else if (msg.type === "saved") {
+                window.clearTimeout(timer);
+                resolved = true;
+                if (msg.state) {
+                  lastStateJson.current = JSON.stringify(msg.state);
+                  setData(msg.state);
+                }
+                fetchVisits();
+                showToast(`Saved note: "${String(msg.text || "").slice(0, 60)}"`, "ok");
+                resolve(true);
+              } else if (msg.type === "error") {
+                window.clearTimeout(timer);
+                resolved = true;
+                showToast(msg.message || "Voice note failed", "warn");
+                resolve(true);
+              }
+            } catch { /* ignore */ }
+          };
+          ws.onclose = () => {
+            if (!resolved) {
+              window.clearTimeout(timer);
+              resolved = true;
+              resolve(false);
+            }
+          };
+        });
+        try {
+          ws.send(JSON.stringify({ type: "stop" }));
+        } catch { /* ignore */ }
+        const handled = await done;
+        if (handled) {
+          setTranscribing(false);
+          setLiveTranscript("");
+          return;
+        }
+      }
+
+      // Fallback path: send full WAV to REST /api/voice/note if WS closed early.
+      if (recorded.chunks.length === 0) {
+        setTranscribing(false);
+        setLiveTranscript("");
+        return;
+      }
       try {
         const wav = encodeWav16k(recorded.chunks, recorded.sampleRate);
         const res = await fetch("/api/voice/note", {
@@ -905,9 +1105,9 @@ export default function App() {
           body: wav,
         });
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) showToast(body.error || "Voice note failed");
+        if (!res.ok) showToast(body.error || "Voice note failed", "warn");
         else {
-          showToast(`Saved note: "${String(body.text || "").slice(0, 60)}"`);
+          showToast(`Saved note: "${String(body.text || "").slice(0, 60)}"`, "ok");
           if (body.state) {
             lastStateJson.current = JSON.stringify(body.state);
             setData(body.state);
@@ -915,7 +1115,7 @@ export default function App() {
           fetchVisits();
         }
       } catch {
-        showToast("Network error sending voice note");
+        showToast("Network error sending voice note", "warn");
       } finally {
         setTranscribing(false);
         setLiveTranscript("");
@@ -924,7 +1124,7 @@ export default function App() {
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      showToast("Microphone is not supported in this browser");
+      showToast("Microphone is not supported in this browser", "warn");
       return;
     }
     try {
@@ -937,87 +1137,40 @@ export default function App() {
       const gain = ctx.createGain();
       gain.gain.value = 0;
       const chunks: Float32Array[] = [];
-      processor.onaudioprocess = (ev) => chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+
+      let ws: WebSocket | null = null;
+      try {
+        ws = new WebSocket(voiceWsUrl("note"));
+        ws.binaryType = "arraybuffer";
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data)) as { type?: string; text?: string };
+            if (msg.type === "transcript" && typeof msg.text === "string") {
+              setLiveTranscript(msg.text);
+            }
+          } catch { /* ignore */ }
+        };
+      } catch {
+        ws = null;
+      }
+
+      processor.onaudioprocess = (ev) => {
+        const channel = new Float32Array(ev.inputBuffer.getChannelData(0));
+        chunks.push(channel);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const pcm = downsampleToPcm24k(channel, ctx.sampleRate);
+          ws.send(pcm.buffer);
+        }
+      };
+
       source.connect(processor);
       processor.connect(gain);
       gain.connect(ctx.destination);
-
       setLiveTranscript("");
-      const recState: NonNullable<typeof recorderRef.current> = {
-        stream,
-        ctx,
-        source,
-        processor,
-        gain,
-        chunks,
-        recognition: null,
-        chunkTimer: null,
-        chunkBusy: false,
-      };
-
-      // Instant live captions via browser SpeechRecognition when available; Gradium chunk polling fallback otherwise.
-      const SpeechRec =
-        (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-      if (SpeechRec) {
-        try {
-          const sr = new SpeechRec() as {
-            continuous: boolean;
-            interimResults: boolean;
-            lang: string;
-            onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-            onerror: (() => void) | null;
-            start: () => void;
-            stop: () => void;
-          };
-          sr.continuous = true;
-          sr.interimResults = true;
-          sr.lang = "en-US";
-          sr.onresult = (ev) => {
-            const parts: string[] = [];
-            for (let i = 0; i < ev.results.length; i++) {
-              const t = ev.results[i]?.[0]?.transcript;
-              if (t) parts.push(t.trim());
-            }
-            const joined = parts.join(" ").trim();
-            if (joined) setLiveTranscript(joined);
-          };
-          sr.onerror = () => {};
-          sr.start();
-          recState.recognition = sr;
-        } catch {
-          recState.recognition = null;
-        }
-      }
-
-      if (!recState.recognition) {
-        recState.chunkTimer = window.setInterval(async () => {
-          if (!recorderRef.current || recState.chunkBusy || recState.chunks.length < 4) return;
-          recState.chunkBusy = true;
-          try {
-            const snapshot = [...recState.chunks];
-            const wav = encodeWav16k(snapshot, recState.ctx.sampleRate);
-            const res = await fetch("/api/voice/transcribe-chunk", {
-              method: "POST",
-              headers: { "Content-Type": "audio/wav" },
-              body: wav,
-            });
-            if (res.ok) {
-              const body = await res.json().catch(() => ({}));
-              if (typeof body.text === "string" && body.text.trim()) {
-                setLiveTranscript(body.text.trim());
-              }
-            }
-          } catch { /* ignore */ } finally {
-            recState.chunkBusy = false;
-          }
-        }, 3000);
-      }
-
-      recorderRef.current = recState;
+      recorderRef.current = { ws, stream, ctx, source, processor, gain, chunks };
       setRecording(true);
     } catch {
-      showToast("Microphone access denied");
+      showToast("Microphone access denied", "warn");
     }
   };
 
@@ -2532,114 +2685,192 @@ export default function App() {
                 <div className="min-w-0">
                   <h3 className="text-base font-extrabold truncate">Ask VisitProof</h3>
                   <p className="text-xs text-[#6E6D66] truncate">
-                    Voice Q&amp;A grounded on {data?.activeVisit?.clientName || "this visit"}
+                    Real-time Gradium voice · {data?.activeVisit?.clientName || "this visit"}
                   </p>
                 </div>
-                <button type="button" onClick={closeAskSheet} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={callMode ? stopCallMode : startCallMode}
+                    className={`h-9 px-3 rounded-xl text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition ${
+                      callMode
+                        ? "bg-[#ED543C] text-white"
+                        : "bg-[#16B368] text-white"
+                    }`}
+                  >
+                    {callMode ? <PhoneOff className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
+                    <span>{callMode ? "End Call" : "Call Mode"}</span>
+                  </button>
+                  <button type="button" onClick={closeAskSheet} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div ref={askScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
-              {askHistory.length === 0 && !askPendingQuestion ? (
-                <div className="space-y-3 py-2">
-                  <p className="text-xs text-[#6E6D66]">
-                    Tap the mic and ask anything about this visit, or try a quick question:
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      "What do I still need to ask the homeowner?",
-                      "Which photos are still missing?",
-                      "Are there any red flags or conflicts?",
-                    ].map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={askBusy}
-                        onClick={() => void askTextQuestion(q)}
-                        className="text-left px-3 py-2 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-xs font-bold text-[#141413] active:scale-[0.98] transition disabled:opacity-50"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {askHistory.map((turn) => (
-                    <div key={turn.id} className="space-y-2">
-                      <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold">
-                        {turn.question}
-                      </div>
-                      <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
-                        <p className="leading-relaxed">{turn.answer}</p>
-                        {turn.audioBase64 && (
-                          <button
-                            type="button"
-                            onClick={() => void playBase64Wav(turn.audioBase64!)}
-                            className="h-8 px-2.5 rounded-lg bg-white border border-[#E4E4DF] text-[11px] font-bold text-[#141413] inline-flex items-center gap-1.5"
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                            <span>Replay voice</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {askPendingQuestion && (
-                    <div className="space-y-2">
-                      <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold opacity-85">
-                        {askPendingQuestion}
-                      </div>
-                      <div className="mr-6 p-3 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold text-[#6E6D66] animate-pulse">
-                        Checking visit evidence...
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="p-4 pb-safe border-t border-[#E4E4DF] bg-[#FAF9F7] space-y-2.5">
-              <button
-                type="button"
-                disabled={askBusy}
-                onClick={toggleAskVoice}
-                className={`w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50 ${
-                  askRecording
-                    ? "bg-[#ED543C] text-white ring-4 ring-[#ED543C]/25"
-                    : "bg-[#141413] text-white"
-                }`}
-              >
-                {askRecording ? <Square className="w-4 h-4" /> : <Mic className="w-5 h-5" />}
-                <span>{askRecording ? "Tap to stop & get answer" : askBusy ? "Thinking..." : "Tap to ask by voice"}</span>
-              </button>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void askTextQuestion(askInput);
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  value={askInput}
-                  onChange={(e) => setAskInput(e.target.value)}
-                  disabled={askBusy || askRecording}
-                  placeholder="Or type a question..."
-                  className="flex-1 h-11 rounded-xl border border-[#D5D4CC] bg-white px-3 text-base sm:text-sm font-medium"
-                />
-                <button
-                  type="submit"
-                  disabled={askBusy || askRecording || !askInput.trim()}
-                  aria-label="Send question"
-                  className="w-11 h-11 rounded-xl bg-[#141413] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
+            {callMode ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-5 bg-[#FAF9F7]">
+                <div
+                  className={`w-28 h-28 rounded-full flex items-center justify-center shadow-lg transition-all duration-300 ${
+                    callState === "speaking"
+                      ? "bg-gradient-to-br from-[#16B368] to-[#118C53] scale-105 ring-8 ring-[#16B368]/20"
+                      : callState === "thinking"
+                        ? "bg-[#141413] scale-95 animate-pulse ring-8 ring-[#141413]/15"
+                        : "bg-gradient-to-br from-[#F27127] via-[#ED543C] to-[#E6496E] ring-8 ring-[#ED543C]/20"
+                  }`}
                 >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-            </div>
+                  <AudioLines className="w-11 h-11 text-white" />
+                </div>
+
+                <div className="space-y-1.5 max-w-xs">
+                  <div className="text-xs font-extrabold uppercase tracking-widest text-[#787770]">
+                    {callState === "connecting"
+                      ? "Connecting to Gradium..."
+                      : callState === "listening"
+                        ? "Listening (hands-free)"
+                        : callState === "thinking"
+                          ? "Checking visit evidence..."
+                          : "Speaking"}
+                  </div>
+                  <p className="text-sm font-bold text-[#141413] min-h-[44px] leading-relaxed">
+                    {callLiveText ||
+                      (callState === "listening"
+                        ? "Ask anything naturally. Pause for a second when done."
+                        : "")}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2.5 w-full pt-2">
+                  {callState === "speaking" ? (
+                    <button
+                      type="button"
+                      onClick={interruptCall}
+                      className="flex-1 h-12 rounded-2xl bg-[#141413] text-white text-sm font-extrabold"
+                    >
+                      Interrupt &amp; Speak
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ws = callSessionRef.current?.ws;
+                        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "commit" }));
+                      }}
+                      disabled={!callLiveText || callState !== "listening"}
+                      className="flex-1 h-12 rounded-2xl bg-[#141413] text-white text-sm font-extrabold disabled:opacity-35"
+                    >
+                      Send Now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={stopCallMode}
+                    className="h-12 px-5 rounded-2xl bg-[#ED543C] text-white text-sm font-extrabold flex items-center gap-1.5"
+                  >
+                    <PhoneOff className="w-4 h-4" />
+                    <span>End</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div ref={askScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
+                  {askHistory.length === 0 && !askPendingQuestion ? (
+                    <div className="space-y-3 py-2">
+                      <p className="text-xs text-[#6E6D66]">
+                        Tap <strong>Call Mode</strong> above for hands-free real-time voice, or try a quick question:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          "What do I still need to ask the homeowner?",
+                          "Which photos are still missing?",
+                          "Are there any red flags or conflicts?",
+                        ].map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            disabled={askBusy}
+                            onClick={() => void askTextQuestion(q)}
+                            className="text-left px-3 py-2 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-xs font-bold text-[#141413] active:scale-[0.98] transition disabled:opacity-50"
+                          >
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {askHistory.map((turn) => (
+                        <div key={turn.id} className="space-y-2">
+                          <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold">
+                            {turn.question}
+                          </div>
+                          <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
+                            <p className="leading-relaxed">{turn.answer}</p>
+                            {turn.audioBase64 && (
+                              <button
+                                type="button"
+                                onClick={() => void playBase64Wav(turn.audioBase64!)}
+                                className="h-8 px-2.5 rounded-lg bg-white border border-[#E4E4DF] text-[11px] font-bold text-[#141413] inline-flex items-center gap-1.5"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                                <span>Replay voice</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      {askPendingQuestion && (
+                        <div className="space-y-2">
+                          <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold opacity-85">
+                            {askPendingQuestion}
+                          </div>
+                          <div className="mr-6 p-3 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold text-[#6E6D66] animate-pulse">
+                            Checking visit evidence...
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="p-4 pb-safe border-t border-[#E4E4DF] bg-[#FAF9F7] space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={askBusy}
+                    onClick={startCallMode}
+                    className="w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+                  >
+                    <Phone className="w-5 h-5 text-[#16B368]" />
+                    <span>Start Hands-Free Call Mode</span>
+                  </button>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void askTextQuestion(askInput);
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      value={askInput}
+                      onChange={(e) => setAskInput(e.target.value)}
+                      disabled={askBusy}
+                      placeholder="Or type a question..."
+                      className="flex-1 h-11 rounded-xl border border-[#D5D4CC] bg-white px-3 text-base sm:text-sm font-medium"
+                    />
+                    <button
+                      type="submit"
+                      disabled={askBusy || !askInput.trim()}
+                      aria-label="Send question"
+                      className="w-11 h-11 rounded-xl bg-[#141413] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
