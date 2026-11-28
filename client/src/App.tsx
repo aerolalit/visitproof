@@ -1372,30 +1372,58 @@ export default function App() {
         </div>
       )}
 
-      {/* QR CAPTURE MODAL */}
+      {/* PHOTO CAPTURE MODAL (Camera-first on phone, QR-first on desktop) */}
       {qrModal && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4">
+          <div className="w-full max-w-md rounded-t-3xl lg:rounded-3xl bg-white p-5 pb-8 lg:pb-5 shadow-2xl space-y-3.5">
+            <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-extrabold truncate">{qrModal.title}</h3>
-              <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0"><X className="w-4 h-4" /></button>
             </div>
-            {qrModal.loading ? (
-              <div className="py-8 text-center text-sm text-[#6E6D66]">Generating capture link...</div>
-            ) : (
-              <div className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2">
-                {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-52 h-52 rounded-xl bg-white p-2" />}
-                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
-              </div>
-            )}
-            <label className="relative overflow-hidden w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer">
-              <Camera className="w-4 h-4" />
-              <span>Open camera on this device</span>
+
+            {/* Mobile-first primary camera button */}
+            <label className="relative overflow-hidden w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition shadow-md">
+              <Camera className="w-5 h-5" />
+              <span>Open camera &amp; verify</span>
               <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
             </label>
+
             {qrModal.status && (
-              <div className="p-3 rounded-xl bg-[#F6F6F4] text-xs font-bold text-center text-[#141413]">{qrModal.status}</div>
+              <div className={`p-3.5 rounded-2xl text-xs font-bold text-center border ${
+                qrModal.status.startsWith("ACCEPTED")
+                  ? "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]"
+                  : qrModal.status.startsWith("REFUSED")
+                    ? "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                    : "bg-[#F6F6F4] text-[#141413] border-[#E4E4DF]"
+              }`}>
+                {qrModal.status}
+              </div>
             )}
+
+            {/* Desktop QR visible directly; on mobile tucked into optional share disclosure */}
+            <div className="hidden lg:block">
+              {qrModal.loading ? (
+                <div className="py-6 text-center text-sm text-[#6E6D66]">Generating phone capture QR...</div>
+              ) : (
+                <div className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2">
+                  <div className="text-[11px] font-bold text-[#6E6D66]">Scan on phone or send to homeowner</div>
+                  {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-48 h-48 rounded-xl bg-white p-2" />}
+                  {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
+                </div>
+              )}
+            </div>
+
+            <details className="lg:hidden rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] p-3">
+              <summary className="text-xs font-bold text-[#5C5C57] cursor-pointer list-none flex items-center justify-between">
+                <span>Send capture link to homeowner / another phone</span>
+                <ChevronRight className="w-4 h-4" />
+              </summary>
+              <div className="pt-3 flex flex-col items-center gap-2">
+                {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-40 h-40 rounded-xl bg-white p-2" />}
+                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
+              </div>
+            </details>
           </div>
         </div>
       )}
