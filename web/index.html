@@ -56,35 +56,26 @@
           <!-- TAB 1: GATE -->
           <section id="tabGate" class="tab-panel active">
             <section id="onboardingCard" class="onboarding-card hidden">
-              <div class="onboarding-kicker">First-time guide</div>
-              <h2 class="onboarding-title">Can you leave the site?</h2>
-              <p class="onboarding-sub">Check site-visit photos and conversation against the installer checklist with evidence.</p>
-              <ol class="stepper">
-                <li>
-                  <span class="step-num">1</span>
-                  <div>
-                    <strong>Load a visit</strong>
-                    <span>Try the built-in sample visit or upload your own transcript and photos.</span>
-                  </div>
-                </li>
-                <li>
-                  <span class="step-num">2</span>
-                  <div>
-                    <strong>Run AI verification</strong>
-                    <span>Extracts answers, quotes, and photo evidence in seconds.</span>
-                  </div>
-                </li>
-                <li>
-                  <span class="step-num">3</span>
-                  <div>
-                    <strong>Clear blockers to Green</strong>
-                    <span>Retake refused photos, confirm open items, and leave with confidence.</span>
-                  </div>
-                </li>
-              </ol>
-              <div class="onboarding-actions">
-                <button id="runSampleBtn" class="btn btn-primary btn-lg" type="button">Run sample visit</button>
-                <button id="onboardingUploadBtn" class="btn btn-lg" type="button">Upload your own files</button>
+              <div class="onboarding-kicker">On site now</div>
+              <h2 class="onboarding-title">Start your site visit</h2>
+              <p class="onboarding-sub">Record the homeowner conversation and snap photos as you walk around. VisitProof fills the checklist live and tells you when it is safe to leave.</p>
+              <div class="live-start-grid">
+                <button id="startRecordBtn" class="live-action-btn live-record-btn" type="button">
+                  <span class="live-action-title">Record conversation</span>
+                  <span class="live-action-sub">Live mic to checklist (Gradium AI)</span>
+                </button>
+                <label class="live-action-btn live-photo-btn">
+                  <span class="live-action-title">Snap site photo</span>
+                  <span class="live-action-sub">Camera check &amp; auto-sort on the fly</span>
+                  <input id="startPhotoInput" type="file" accept="image/*" capture="environment">
+                </label>
+              </div>
+              <div class="secondary-mode-bar">
+                <span class="secondary-mode-label">Already visited or testing?</span>
+                <div class="secondary-mode-actions">
+                  <button id="runSampleBtn" class="btn btn-sm" type="button">Try sample visit</button>
+                  <button id="onboardingUploadBtn" class="btn btn-sm" type="button">Import files</button>
+                </div>
               </div>
             </section>
 
@@ -105,11 +96,17 @@
                   <div id="readinessFill" class="readiness-fill"></div>
                 </div>
               </div>
-              <div class="voice-actions">
+              <div class="live-bar">
+                <button id="voiceNoteBtn" class="btn btn-banner" type="button">Record talk</button>
+                <label class="btn btn-banner file-btn">
+                  <span id="liveSnapText">Snap photo</span>
+                  <input id="liveSnapInput" type="file" accept="image/*" capture="environment">
+                </label>
                 <button id="speakBlockersBtn" class="btn btn-banner" type="button">Speak blockers</button>
-                <button id="voiceNoteBtn" class="btn btn-banner" type="button">Voice note</button>
               </div>
             </section>
+
+            <div id="livePhotoStrip" class="photo-strip hidden"></div>
 
             <section id="blockersSection" class="section-card">
               <div class="section-header-row">

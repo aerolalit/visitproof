@@ -548,6 +548,33 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "POST" && url.pathname === "/api/photo-live") {
+        const buf = await readBody(req, MAX_UPLOAD_BYTES);
+        const imgType = detectImageType(buf);
+        if (!imgType) {
+          throw new HttpError(400, "Only JPEG and PNG images are supported");
+        }
+        await mkdir(uploadsDir, { recursive: true });
+        const id = randomUUID();
+        const diskPath = join(uploadsDir, `${id}${imgType.ext}`);
+        await writeFile(diskPath, buf);
+
+        const file = state.uniquePhotoFile(`site_${id.slice(0, 8)}${imgType.ext}`);
+        const stored: StoredPhoto = { id, file, path: diskPath };
+        const { analyses } = await analyzePhotos(state.items, [{ file, path: diskPath }], 1);
+        const analysis = analyses[0];
+        await state.addCapturedPhoto(stored, analysis);
+        sendJson(res, 200, {
+          ok: true,
+          usable: analysis.usable,
+          issues: analysis.issues,
+          description: analysis.description,
+          slotsMatched: analysis.slots.length,
+          state: state.toPublicState(),
+        });
+        return;
+      }
+
       if (method === "POST" && url.pathname === "/api/override") {
         const body = await readJsonBody<{
           itemId?: string;

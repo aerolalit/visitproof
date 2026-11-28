@@ -44,6 +44,8 @@ const dom = {
   progressFill: document.getElementById("progressFill"),
   workspaceGrid: document.getElementById("workspaceGrid"),
   onboardingCard: document.getElementById("onboardingCard"),
+  startRecordBtn: document.getElementById("startRecordBtn"),
+  startPhotoInput: document.getElementById("startPhotoInput"),
   runSampleBtn: document.getElementById("runSampleBtn"),
   onboardingUploadBtn: document.getElementById("onboardingUploadBtn"),
   gateBanner: document.getElementById("gateBanner"),
@@ -54,6 +56,9 @@ const dom = {
   readinessFill: document.getElementById("readinessFill"),
   speakBlockersBtn: document.getElementById("speakBlockersBtn"),
   voiceNoteBtn: document.getElementById("voiceNoteBtn"),
+  liveSnapInput: document.getElementById("liveSnapInput"),
+  liveSnapText: document.getElementById("liveSnapText"),
+  livePhotoStrip: document.getElementById("livePhotoStrip"),
   blockersSection: document.getElementById("blockersSection"),
   blockersCount: document.getElementById("blockersCount"),
   ownerFilters: document.getElementById("ownerFilters"),
@@ -182,7 +187,7 @@ function isUnanalyzed(data) {
   const hasSegs = (data.segments || []).length > 0;
   const hasPhotos = (data.photos || []).length > 0;
   const hasAnyFilled = (data.results || []).some((r) => r.status !== "missing");
-  return !hasSegs && !hasPhotos && !hasAnyFilled && !data.running && !state.analyzing;
+  return !hasSegs && !hasPhotos && !hasAnyFilled && !data.running && !state.analyzing && !recorderState;
 }
 
 function renderProgress(progress, running) {
@@ -253,6 +258,22 @@ function renderGateAndBadges(data, maps) {
   dom.gateMeta.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"}`;
   dom.uploadSummary.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"} loaded`;
   dom.uploadDot.classList.toggle("hidden", !state.hasCustomUpload);
+
+  if (dom.livePhotoStrip) {
+    const photos = data.photos || [];
+    dom.livePhotoStrip.classList.toggle("hidden", showOnboarding || photos.length === 0);
+    dom.livePhotoStrip.replaceChildren(
+      ...photos.slice(-12).map((p) =>
+        el("img", {
+          src: p.url,
+          alt: p.file,
+          title: p.usable ? p.file : `${p.file} (unusable: ${(p.issues || []).join(", ")})`,
+          className: `photo-thumb${p.usable ? "" : " unusable"}`,
+          loading: "lazy"
+        })
+      )
+    );
+  }
 
   dom.readinessText.textContent = `${readyCount} of ${items.length} items ready`;
   dom.readinessPct.textContent = `${pct}%`;
@@ -1144,10 +1165,67 @@ document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
   btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
 });
 
+async function snapLivePhoto(file) {
+  if (!file) return;
+  if (dom.liveSnapText) dom.liveSnapText.textContent = "Checking...";
+  showToast("Analyzing snapped photo...");
+  try {
+    const jpeg = await downscaleToJpeg(file, 1600);
+    const res = await fetch("/api/photo-live", {
+      method: "POST",
+      headers: { "Content-Type": "image/jpeg" },
+      body: jpeg
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(body.error || "Could not analyze photo");
+      return;
+    }
+    state.hasCustomUpload = true;
+    if (body.state) {
+      state.data = body.state;
+      renderAll(true);
+    } else {
+      await fetchState();
+    }
+    if (!body.usable) {
+      showToast(`Photo flagged: ${(body.issues || ["unclear"]).join(", ")}`);
+    } else {
+      showToast(`Photo saved (${body.slotsMatched || 0} slot${body.slotsMatched === 1 ? "" : "s"} matched)`);
+    }
+  } catch {
+    showToast("Error capturing photo");
+  } finally {
+    if (dom.liveSnapText) dom.liveSnapText.textContent = "Snap photo";
+  }
+}
+
 dom.detailBackdrop.addEventListener("click", closeMobileDetail);
 dom.uploadModalBtn.addEventListener("click", () => dom.uploadDialog.showModal());
 dom.uploadCloseBtn.addEventListener("click", () => dom.uploadDialog.close());
 dom.onboardingUploadBtn.addEventListener("click", () => dom.uploadDialog.showModal());
+if (dom.startRecordBtn) {
+  dom.startRecordBtn.addEventListener("click", async () => {
+    dom.onboardingCard.classList.add("hidden");
+    dom.gateBanner.classList.remove("hidden");
+    dom.blockersSection.classList.remove("hidden");
+    await toggleVoiceNote();
+  });
+}
+if (dom.startPhotoInput) {
+  dom.startPhotoInput.addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) await snapLivePhoto(file);
+    e.target.value = "";
+  });
+}
+if (dom.liveSnapInput) {
+  dom.liveSnapInput.addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) await snapLivePhoto(file);
+    e.target.value = "";
+  });
+}
 dom.runSampleBtn.addEventListener("click", () => {
   state.hasCustomUpload = false;
   runAnalyze(true);
