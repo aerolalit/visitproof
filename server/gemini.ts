@@ -1,3 +1,5 @@
+import { maskPii } from "./security.ts";
+
 export type GeminiPart =
   | { text: string }
   | { inline_data: { mime_type: string; data: string } };
@@ -74,7 +76,7 @@ export async function generateJson<T>(params: GenerateJsonParams): Promise<{ dat
       });
 
       if (!res.ok) {
-        const errBody = (await res.text().catch(() => "")).slice(0, 300);
+        const errBody = maskPii((await res.text().catch(() => "")).slice(0, 300));
         const err = new Error(`Gemini HTTP ${res.status}: ${errBody}`);
         if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_ATTEMPTS - 1) {
           lastError = err;

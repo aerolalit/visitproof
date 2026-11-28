@@ -90,6 +90,13 @@ export async function readJsonBody<T>(req: IncomingMessage, maxBytes = MAX_JSON_
   }
 }
 
+export function maskPii(text: string): string {
+  return text
+    .replace(/\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](19\d{2}|20\d{2})\b/g, "[REDACTED_DATE]")
+    .replace(/\b(19\d{2}|20\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/g, "[REDACTED_DATE]")
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[REDACTED_EMAIL]");
+}
+
 export function safeEqual(a: string, b: string): boolean {
   const aBuf = Buffer.from(a, "utf8");
   const bBuf = Buffer.from(b, "utf8");

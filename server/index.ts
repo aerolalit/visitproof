@@ -13,6 +13,7 @@ import { analyzeTranscript } from "./transcript.ts";
 import {
   detectImageType,
   HttpError,
+  maskPii,
   MAX_JSON_BYTES,
   MAX_UPLOAD_BYTES,
   parseCookies,
@@ -654,7 +655,8 @@ export function createServer(options: ServerOptions = {}): http.Server {
         sendJson(res, err.status, { error: err.message });
         return;
       }
-      console.error(`[VisitProof] ${method} ${url.pathname} failed`);
+      const safePath = maskPii(url.pathname);
+      console.error(`[VisitProof] ${method} ${safePath} failed`);
       sendJson(res, 500, { error: "Internal server error" });
     }
   });
