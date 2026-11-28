@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   BarChart3,
   Camera,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Flag,
   Home,
+  Link2,
   Mic,
   Paperclip,
   Play,
@@ -108,6 +111,10 @@ function statusMeta(status: string) {
   return map[status] ?? map.missing;
 }
 
+function isVisitStarted(v: VisitListItem): boolean {
+  return v.photoCount > 0 || v.segmentCount > 0 || v.readyCount > 0;
+}
+
 function summarizeValue(item: FlatItem, res?: ItemResult): string {
   if (!res) return "Not checked yet";
   if (res.status === "not_applicable") return res.note || "Not applicable";
@@ -166,11 +173,12 @@ export default function App() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const [hasCustomUpload, setHasCustomUpload] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState("0.0");
   const [progress, setProgress] = useState({ photosDone: 0, photosTotal: 0, transcriptDone: false });
   const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -181,13 +189,27 @@ export default function App() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [naModal, setNaModal] = useState<{ itemId: string; title: string } | null>(null);
   const [naReason, setNaReason] = useState("");
-  const [qrModal, setQrModal] = useState<{ title: string; url?: string; qr?: string; token?: string; status?: string; loading?: boolean } | null>(null);
+  const [qrModal, setQrModal] = useState<{
+    title: string;
+    subtitle?: string;
+    mode: "slot" | "visit";
+    url?: string;
+    qr?: string;
+    token?: string;
+    status?: string;
+    loading?: boolean;
+    copied?: boolean;
+  } | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<PublicPhoto | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [burstShots, setBurstShots] = useState<{ id: string; preview: string; status: "uploading" | "ok" | "flagged"; note?: string }[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
+  const cameraOpenRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
 
   // Detail form state
   const [editPartIds, setEditPartIds] = useState<string[]>([]);
@@ -201,6 +223,7 @@ export default function App() {
     ctx: AudioContext;
     source: MediaStreamAudioSourceNode;
     processor: ScriptProcessorNode;
+    gain: GainNode;
     chunks: Float32Array[];
   } | null>(null);
 
@@ -259,6 +282,36 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [analyzing]);
 
+  useEffect(() => {
+    if (!recording) {
+      setRecordSeconds(0);
+      return;
+    }
+    const start = Date.now();
+    const id = window.setInterval(() => {
+      setRecordSeconds(Math.floor((Date.now() - start) / 1000));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (lightboxPhoto) setLightboxPhoto(null);
+      else if (qrModal) setQrModal(null);
+      else if (naModal) setNaModal(null);
+      else if (uploadOpen) setUploadOpen(false);
+      else if (newVisitOpen) setNewVisitOpen(false);
+      else if (sourcesOpen) setSourcesOpen(null);
+      else if (sheetOpen) {
+        setSheetOpen(false);
+        setSelectedItemId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxPhoto, qrModal, naModal, uploadOpen, newVisitOpen, sourcesOpen, sheetOpen]);
+
   const maps = useMemo(() => {
     const itemById = new Map((data?.items ?? []).map((it) => [it.id, it]));
     const resultById = new Map((data?.results ?? []).map((r) => [r.itemId, r]));
@@ -292,6 +345,17 @@ export default function App() {
     [maps, activeTab]
   );
 
+  const resetVisitViewState = useCallback(() => {
+    setOwnerFilter("ALL");
+    setChecklistFilter("ALL");
+    setOpenBlocks({});
+    setSourcesOpen(null);
+    setLightboxPhoto(null);
+    setSelectedItemId(null);
+    setSheetOpen(false);
+    setActiveTab("gate");
+  }, []);
+
   const openClientVisit = async (id: string) => {
     try {
       const res = await fetch("/api/visits/select", {
@@ -306,9 +370,7 @@ export default function App() {
         lastStateJson.current = JSON.stringify(body.state);
         setData(body.state);
       }
-      setSelectedItemId(null);
-      setSheetOpen(false);
-      setActiveTab("gate");
+      resetVisitViewState();
       setScreen("visit");
     } catch {
       showToast("Could not open visit");
@@ -335,11 +397,9 @@ export default function App() {
         lastStateJson.current = JSON.stringify(body.state);
         setData(body.state);
       }
-      setHasCustomUpload(true);
       setNewClientName("");
       setNewClientSub("");
-      setSelectedItemId(null);
-      setActiveTab("gate");
+      resetVisitViewState();
       setScreen("visit");
       showToast(`Started visit for ${body.visit?.clientName || "client"}`);
     } catch {
@@ -349,6 +409,10 @@ export default function App() {
 
   const runAnalyze = async (forceDemo = false) => {
     if (analyzing) return;
+    if (!forceDemo && (data?.photos.length ?? 0) === 0 && (data?.segments.length ?? 0) === 0) {
+      showToast("Add photos or a voice note first");
+      return;
+    }
     setAnalyzing(true);
     setElapsedSec("0.0");
     setProgress({ photosDone: 0, photosTotal: 0, transcriptDone: false });
@@ -359,7 +423,7 @@ export default function App() {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ demo: forceDemo || !hasCustomUpload }),
+        body: JSON.stringify({ demo: forceDemo }),
       });
       if (!res.ok || !res.body) {
         const err = await res.json().catch(() => ({}));
@@ -418,10 +482,17 @@ export default function App() {
   };
 
   const stopCamera = useCallback(() => {
+    cameraOpenRef.current = false;
     if (camStreamRef.current) {
       camStreamRef.current.getTracks().forEach((t) => t.stop());
       camStreamRef.current = null;
     }
+    setBurstShots((prev) => {
+      for (const s of prev) {
+        if (s.preview.startsWith("blob:")) URL.revokeObjectURL(s.preview);
+      }
+      return [];
+    });
     setCameraOpen(false);
     setCameraError(null);
   }, []);
@@ -429,21 +500,30 @@ export default function App() {
   const openMultiCamera = async () => {
     setBurstShots([]);
     setCameraError(null);
+    cameraOpenRef.current = true;
     setCameraOpen(true);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Live camera preview is not supported in this browser. Use the camera or gallery buttons below.");
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" }, width: { ideal: 1600 }, height: { ideal: 1200 } },
         audio: false,
       });
+      if (!cameraOpenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       camStreamRef.current = stream;
       window.setTimeout(() => {
-        if (videoRef.current) {
+        if (videoRef.current && cameraOpenRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
         }
       }, 60);
     } catch {
-      setCameraError("Camera preview unavailable here. Use the Gallery button below to pick multiple photos at once.");
+      setCameraError("Camera preview unavailable here. Use the camera or gallery buttons below.");
     }
   };
 
@@ -461,7 +541,6 @@ export default function App() {
         setBurstShots((prev) => prev.map((s) => (s.id === shotId ? { ...s, status: "flagged", note: body.error || "Failed" } : s)));
         return;
       }
-      setHasCustomUpload(true);
       if (body.state) {
         lastStateJson.current = JSON.stringify(body.state);
         setData(body.state);
@@ -473,6 +552,7 @@ export default function App() {
             : s
         )
       );
+      fetchVisits();
     } catch {
       setBurstShots((prev) => prev.map((s) => (s.id === shotId ? { ...s, status: "flagged", note: "Error" } : s)));
     }
@@ -493,53 +573,97 @@ export default function App() {
   };
 
   const snapMultipleFiles = async (files: FileList) => {
-    for (const file of Array.from(files)) {
-      try {
-        const jpeg = await downscaleToJpeg(file, 1600);
-        const preview = URL.createObjectURL(jpeg);
-        void uploadSingleLiveBlob(jpeg, preview);
-      } catch {
-        showToast(`Could not read ${file.name}`);
+    const queue = Array.from(files);
+    const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
+      while (queue.length > 0) {
+        const file = queue.shift();
+        if (!file) break;
+        try {
+          const jpeg = await downscaleToJpeg(file, 1600);
+          const preview = URL.createObjectURL(jpeg);
+          await uploadSingleLiveBlob(jpeg, preview);
+        } catch {
+          showToast(`Could not read ${file.name}`);
+        }
       }
-    }
+    });
+    await Promise.all(workers);
   };
 
+  const stopSpeaking = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setSpeaking(false);
+  }, []);
+
   const speakBlockers = async () => {
-    if (speaking) return;
+    if (speaking) {
+      stopSpeaking();
+      return;
+    }
     setSpeaking(true);
-    showToast("Speaking blockers...");
+    showToast("Preparing voice briefing...");
+    const audio = audioRef.current ?? new Audio();
+    audioRef.current = audio;
     try {
       const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         showToast(err.error || "Could not speak blockers");
+        setSpeaking(false);
         return;
       }
       const blob = await res.blob();
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
+      audioUrlRef.current = url;
+      audio.src = url;
+      audio.onended = () => stopSpeaking();
+      audio.onerror = () => {
+        stopSpeaking();
+        showToast("Voice playback failed");
+      };
       await audio.play();
     } catch {
+      stopSpeaking();
       showToast("Voice playback failed");
-    } finally {
-      setSpeaking(false);
     }
   };
 
+  const cleanupRecorder = async () => {
+    const rec = recorderRef.current;
+    if (!rec) return null;
+    recorderRef.current = null;
+    setRecording(false);
+    rec.processor.disconnect();
+    rec.source.disconnect();
+    rec.gain.disconnect();
+    rec.stream.getTracks().forEach((t) => t.stop());
+    const sampleRate = rec.ctx.sampleRate;
+    await rec.ctx.close().catch(() => {});
+    return { chunks: rec.chunks, sampleRate };
+  };
+
+  const cancelVoiceNote = async () => {
+    await cleanupRecorder();
+    showToast("Recording cancelled");
+  };
+
   const toggleVoiceNote = async () => {
+    if (transcribing) return;
     if (recorderRef.current) {
-      const rec = recorderRef.current;
-      recorderRef.current = null;
-      setRecording(false);
-      rec.processor.disconnect();
-      rec.source.disconnect();
-      rec.stream.getTracks().forEach((t) => t.stop());
-      const sampleRate = rec.ctx.sampleRate;
-      await rec.ctx.close().catch(() => {});
+      const recorded = await cleanupRecorder();
+      if (!recorded || recorded.chunks.length === 0) return;
+      setTranscribing(true);
       showToast("Transcribing voice note...");
       try {
-        const wav = encodeWav16k(rec.chunks, sampleRate);
+        const wav = encodeWav16k(recorded.chunks, recorded.sampleRate);
         const res = await fetch("/api/voice/note", {
           method: "POST",
           headers: { "Content-Type": "audio/wav" },
@@ -553,46 +677,102 @@ export default function App() {
             lastStateJson.current = JSON.stringify(body.state);
             setData(body.state);
           }
+          fetchVisits();
         }
       } catch {
         showToast("Network error sending voice note");
+      } finally {
+        setTranscribing(false);
       }
       return;
     }
 
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast("Microphone is not supported in this browser");
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
       const chunks: Float32Array[] = [];
       processor.onaudioprocess = (ev) => chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
       source.connect(processor);
-      processor.connect(ctx.destination);
-      recorderRef.current = { stream, ctx, source, processor, chunks };
+      processor.connect(gain);
+      gain.connect(ctx.destination);
+      recorderRef.current = { stream, ctx, source, processor, gain, chunks };
       setRecording(true);
-      showToast("Recording... tap Mic again to stop & apply");
     } catch {
       showToast("Microphone access denied");
     }
   };
 
   const openQrCapture = async (itemId: string, partId: string | null, title: string) => {
-    setQrModal({ title: `Photo: ${title}`, loading: true });
+    setQrModal({ title: `Photo: ${title}`, mode: "slot", loading: true });
     try {
       const qs = new URLSearchParams({ itemId });
       if (partId) qs.set("partId", partId);
       const res = await fetch(`/api/capture-link?${qs.toString()}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.url) {
-        setQrModal({ title: `Photo: ${title}`, status: body.error || "Could not create capture link" });
+        setQrModal({ title: `Photo: ${title}`, mode: "slot", status: body.error || "Could not create capture link" });
         return;
       }
       const token = new URL(body.url, location.origin).searchParams.get("token") ?? undefined;
-      setQrModal({ title: `Photo: ${title}`, url: body.url, qr: body.qr, token });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", url: body.url, qr: body.qr, token });
     } catch {
-      setQrModal({ title: `Photo: ${title}`, status: "Network error creating capture link" });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", status: "Network error creating capture link" });
+    }
+  };
+
+  const openHomeownerLink = async () => {
+    setQrModal({
+      title: "Homeowner Photo Guide",
+      subtitle: "One link walks the homeowner step-by-step through every missing photo.",
+      mode: "visit",
+      loading: true,
+    });
+    try {
+      const res = await fetch("/api/capture-link");
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.url) {
+        setQrModal({
+          title: "Homeowner Photo Guide",
+          mode: "visit",
+          status: body.error || "Could not create homeowner link",
+        });
+        return;
+      }
+      const count = Number(body.pendingCount || 0);
+      setQrModal({
+        title: "Homeowner Photo Guide",
+        subtitle:
+          count > 0
+            ? `One link covers all ${count} missing photo${count === 1 ? "" : "s"}. Each shot is checked live before moving to the next.`
+            : "All required photos are currently filled.",
+        mode: "visit",
+        url: body.url,
+        qr: body.qr,
+      });
+    } catch {
+      setQrModal({ title: "Homeowner Photo Guide", mode: "visit", status: "Network error creating link" });
+    }
+  };
+
+  const copyQrUrl = async () => {
+    if (!qrModal?.url) return;
+    try {
+      await navigator.clipboard.writeText(qrModal.url);
+      setQrModal((m) => (m ? { ...m, copied: true } : m));
+      showToast("Link copied to clipboard");
+      window.setTimeout(() => setQrModal((m) => (m ? { ...m, copied: false } : m)), 1800);
+    } catch {
+      showToast("Tap and hold the link to copy");
     }
   };
 
@@ -626,7 +806,6 @@ export default function App() {
       const text = await file.text();
       const res = await fetch("/api/transcript", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
       if (!res.ok) { showToast("Transcript upload failed"); return; }
-      setHasCustomUpload(true);
       showToast("Transcript uploaded");
       await fetchState();
     } catch { showToast("Could not upload transcript"); }
@@ -643,7 +822,6 @@ export default function App() {
       if (res.ok) n++;
     }
     if (n > 0) {
-      setHasCustomUpload(true);
       showToast(`Uploaded ${n} photo${n === 1 ? "" : "s"}`);
       await fetchState();
     }
@@ -652,14 +830,16 @@ export default function App() {
   // Filtered Visits (Screen 1A)
   const filteredVisits = useMemo(() => {
     return visits.filter((v) => {
-      if (visitsFilter === "BLOCKED") return v.blockersCount > 0 && (v.photoCount > 0 || v.segmentCount > 0);
-      if (visitsFilter === "SAFE") return v.blockersCount === 0 && v.totalCount > 0;
+      const started = isVisitStarted(v);
+      if (visitsFilter === "BLOCKED") return started && v.blockersCount > 0;
+      if (visitsFilter === "SAFE") return started && v.blockersCount === 0;
       return true;
     });
   }, [visits, visitsFilter]);
 
   // Blockers grouped by owner
   const blockers = data?.blockers ?? [];
+  const photoBlockerCount = useMemo(() => blockers.filter((b) => b.kind === "photo").length, [blockers]);
   const ownerGroups = useMemo(() => {
     const counts = new Map<string, number>();
     const order = ["Consultant on site", "Ask the homeowner", "Electrician"];
@@ -746,7 +926,7 @@ export default function App() {
 
             <div className="space-y-3">
               {filteredVisits.map((v) => {
-                const started = v.photoCount > 0 || v.segmentCount > 0 || v.readyCount > 0;
+                const started = isVisitStarted(v);
                 const isGreen = started && v.blockersCount === 0;
                 return (
                   <button
@@ -790,7 +970,7 @@ export default function App() {
               <button
                 type="button"
                 aria-label="Analyze sample visit"
-                onClick={() => { setHasCustomUpload(false); runAnalyze(true); }}
+                onClick={() => runAnalyze(true)}
                 className="h-10 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
               >
                 <Play className="w-3.5 h-3.5" />
@@ -828,18 +1008,25 @@ export default function App() {
                 <ChevronLeft className="w-5 h-5" />
               </button>
               <div className="min-w-0">
-                <h1 className="text-[15px] font-extrabold leading-tight truncate">{data?.activeVisit?.clientName || "Site Visit"}</h1>
-                <div className="text-xs text-[#6E6D66] truncate">{data?.meetingName || data?.activeVisit?.subtitle || "Site visit"}</div>
+                <h1 className="text-[15px] font-extrabold leading-tight truncate">
+                  {activeTab === "proof" ? "Proof Board" : data?.activeVisit?.clientName || "Site Visit"}
+                </h1>
+                <div className="text-xs text-[#6E6D66] truncate">
+                  {activeTab === "proof" ? "4-Visit Eval" : data?.meetingName || data?.activeVisit?.subtitle || "Site visit"}
+                </div>
               </div>
             </div>
             <button
               type="button"
               onClick={speakBlockers}
-              disabled={speaking}
-              aria-label="Speak blockers aloud"
-              className="w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50"
+              aria-label={speaking ? "Stop voice briefing" : "Speak blockers aloud"}
+              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
+                speaking
+                  ? "bg-[#141413] text-white border-[#141413] ring-4 ring-[#141413]/15"
+                  : "bg-[#F6F6F4] text-[#141413] border-[#E4E4DF]"
+              }`}
             >
-              <Volume2 className="w-5 h-5" />
+              {speaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-5 h-5" />}
             </button>
           </header>
 
@@ -941,9 +1128,21 @@ export default function App() {
 
                     {/* Blockers */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-[15px] font-extrabold">Blockers</h3>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-[15px] font-extrabold">Blockers</h3>
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
+                        </div>
+                        {photoBlockerCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={openHomeownerLink}
+                            className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Homeowner Link ({photoBlockerCount})</span>
+                          </button>
+                        )}
                       </div>
 
                       {blockers.length === 0 ? (
@@ -1146,6 +1345,13 @@ export default function App() {
                           {f.evidence.map((ev, i) =>
                             ev.kind === "photo" && maps.photoByFile.get(ev.file) ? (
                               <PhotoEvidenceCard key={i} url={maps.photoByFile.get(ev.file)!.url} caption={ev.note} box={ev.box} />
+                            ) : ev.kind === "quote" ? (
+                              <div key={i} className="p-2.5 rounded-xl bg-white border border-[#E4E4DF] text-xs space-y-1">
+                                <div className="font-extrabold text-[#141413] tabular-nums">
+                                  {formatTime(ev.timeSeconds)} · {data?.segments[ev.segmentIndex]?.speaker || "Speaker"}
+                                </div>
+                                <div className="text-[#5C5C57]">"{ev.quote}"</div>
+                              </div>
                             ) : null
                           )}
                         </div>
@@ -1214,7 +1420,7 @@ export default function App() {
                             </span>
                             <h3 className="text-base font-extrabold mt-1">{selectedItem.title}</h3>
                           </div>
-                          <button type="button" onClick={() => setSheetOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                          <button type="button" onClick={() => { setSheetOpen(false); setSelectedItemId(null); }} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
                             <X className="w-4 h-4" />
                           </button>
                         </div>
@@ -1248,19 +1454,33 @@ export default function App() {
                           <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">Edit or override</div>
                           {selectedItem.type === "Image" ? (
                             <div className="space-y-2">
-                              {(selectedItem.parts.length > 0 ? selectedItem.parts : [{ id: "", text: selectedItem.title }]).map((part) => (
-                                <div key={part.id || "main"} className="p-3 rounded-xl border border-[#E4E4DF] flex items-center justify-between gap-2">
-                                  <span className="text-xs font-bold">{part.text}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openQrCapture(selectedItem.id, part.id || null, part.text)}
-                                    className="h-10 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5"
-                                  >
-                                    <Camera className="w-4 h-4" />
-                                    <span>Take photo</span>
-                                  </button>
-                                </div>
-                              ))}
+                              {(selectedItem.parts.length > 0 ? selectedItem.parts : [{ id: "", text: selectedItem.title }]).map((part) => {
+                                const hasImg = (selectedResult?.images ?? []).some((im) =>
+                                  part.id ? im.partId === part.id : Boolean(im.file)
+                                );
+                                return (
+                                  <div key={part.id || "main"} className="p-3 rounded-xl border border-[#E4E4DF] flex items-center justify-between gap-2">
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="text-xs font-bold leading-snug">{part.text}</div>
+                                      <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                                        hasImg
+                                          ? "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]"
+                                          : "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                                      }`}>
+                                        {hasImg ? "Filled" : "Missing"}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => openQrCapture(selectedItem.id, part.id || null, part.text)}
+                                      className="h-10 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+                                    >
+                                      <Camera className="w-4 h-4" />
+                                      <span>{hasImg ? "Retake" : "Take photo"}</span>
+                                    </button>
+                                  </div>
+                                );
+                              })}
                               <button
                                 type="button"
                                 onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
@@ -1293,8 +1513,9 @@ export default function App() {
                               <div className="flex gap-2 pt-1">
                                 <button
                                   type="button"
+                                  disabled={editPartIds.length === 0}
                                   onClick={() => submitOverride({ itemId: selectedItem.id, partIds: editPartIds })}
-                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold"
+                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold disabled:opacity-40"
                                 >
                                   Save &amp; Clear
                                 </button>
@@ -1319,8 +1540,9 @@ export default function App() {
                               <div className="flex gap-2">
                                 <button
                                   type="button"
+                                  disabled={!editText.trim()}
                                   onClick={() => submitOverride({ itemId: selectedItem.id, text: editText.trim() })}
-                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold"
+                                  className="flex-1 h-12 rounded-xl bg-[#141413] text-white text-sm font-extrabold disabled:opacity-40"
                                 >
                                   Save &amp; Clear
                                 </button>
@@ -1345,6 +1567,30 @@ export default function App() {
 
           {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME */}
           <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe">
+            {recording && (
+              <div className="bg-[#141413] text-white px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold tabular-nums">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#ED543C] animate-pulse" />
+                  <span>Recording {formatTime(recordSeconds)}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={cancelVoiceNote}
+                    className="h-8 px-3 rounded-lg bg-white/15 text-white text-xs font-bold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleVoiceNote}
+                    className="h-8 px-3.5 rounded-lg bg-[#ED543C] text-white text-xs font-extrabold"
+                  >
+                    Stop &amp; Apply
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
               <button
                 type="button"
@@ -1357,9 +1603,11 @@ export default function App() {
               </button>
               <button
                 type="button"
+                disabled={transcribing}
                 onClick={toggleVoiceNote}
                 title="Record conversation"
-                className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
+                aria-label={recording ? "Stop and apply voice note" : "Record voice note"}
+                className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50 ${
                   recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
                 }`}
               >
@@ -1414,7 +1662,10 @@ export default function App() {
 
       {/* NEW VISIT MODAL */}
       {newVisitOpen && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setNewVisitOpen(false); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4"
+        >
           <form onSubmit={createVisit} className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold">Start New Site Visit</h3>
@@ -1435,7 +1686,10 @@ export default function App() {
 
       {/* IMPORT MODAL */}
       {uploadOpen && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setUploadOpen(false); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4"
+        >
           <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold">Import Visit Files</h3>
@@ -1457,22 +1711,29 @@ export default function App() {
         </div>
       )}
 
-      {/* PHOTO CAPTURE MODAL (Camera-first on phone, QR-first on desktop) */}
+      {/* PHOTO CAPTURE & SINGLE HOMEOWNER GUIDE MODAL */}
       {qrModal && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setQrModal(null); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4"
+        >
           <div className="w-full max-w-md rounded-t-3xl lg:rounded-3xl bg-white p-5 pb-8 lg:pb-5 shadow-2xl space-y-3.5">
             <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-extrabold truncate">{qrModal.title}</h3>
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold truncate">{qrModal.title}</h3>
+                {qrModal.subtitle && <p className="text-xs text-[#6E6D66] mt-0.5">{qrModal.subtitle}</p>}
+              </div>
               <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0"><X className="w-4 h-4" /></button>
             </div>
 
-            {/* Mobile-first primary camera button */}
-            <label className="relative overflow-hidden w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition shadow-md">
-              <Camera className="w-5 h-5" />
-              <span>Open camera &amp; verify</span>
-              <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
-            </label>
+            {qrModal.mode === "slot" && (
+              <label className="relative overflow-hidden w-full h-14 rounded-2xl bg-[#141413] text-white font-extrabold text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition shadow-md">
+                <Camera className="w-5 h-5" />
+                <span>Open camera &amp; verify</span>
+                <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
+              </label>
+            )}
 
             {qrModal.status && (
               <div className={`p-3.5 rounded-2xl text-xs font-bold text-center border ${
@@ -1486,36 +1747,76 @@ export default function App() {
               </div>
             )}
 
-            {/* Desktop QR visible directly; on mobile tucked into optional share disclosure */}
-            <div className="hidden lg:block">
-              {qrModal.loading ? (
-                <div className="py-6 text-center text-sm text-[#6E6D66]">Generating phone capture QR...</div>
+            {qrModal.mode === "visit" ? (
+              qrModal.loading ? (
+                <div className="py-6 text-center text-sm text-[#6E6D66]">Generating guided homeowner link...</div>
               ) : (
-                <div className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2">
-                  <div className="text-[11px] font-bold text-[#6E6D66]">Scan on phone or send to homeowner</div>
-                  {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-48 h-48 rounded-xl bg-white p-2" />}
-                  {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2.5">
+                    {qrModal.qr && <img src={qrModal.qr} alt="Homeowner photo guide QR" className="w-48 h-48 rounded-xl bg-white p-2" />}
+                    {qrModal.url && (
+                      <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">
+                        {qrModal.url}
+                      </a>
+                    )}
+                  </div>
+                  {qrModal.url && (
+                    <button
+                      type="button"
+                      onClick={copyQrUrl}
+                      className="w-full h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                    >
+                      {qrModal.copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      <span>{qrModal.copied ? "Copied link" : "Copy link for homeowner"}</span>
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
-
-            <details className="lg:hidden rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] p-3">
-              <summary className="text-xs font-bold text-[#5C5C57] cursor-pointer list-none flex items-center justify-between">
-                <span>Send capture link to homeowner / another phone</span>
-                <ChevronRight className="w-4 h-4" />
-              </summary>
-              <div className="pt-3 flex flex-col items-center gap-2">
-                {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-40 h-40 rounded-xl bg-white p-2" />}
-                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-[#141413] underline break-all text-center">{qrModal.url}</a>}
-              </div>
-            </details>
+              )
+            ) : (
+              <>
+                <div className="hidden lg:block">
+                  {qrModal.loading ? (
+                    <div className="py-6 text-center text-sm text-[#6E6D66]">Generating phone capture QR...</div>
+                  ) : (
+                    <div className="p-3 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] flex flex-col items-center gap-2">
+                      <div className="text-[11px] font-bold text-[#6E6D66]">Scan on phone or copy link</div>
+                      {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-44 h-44 rounded-xl bg-white p-2" />}
+                      {qrModal.url && (
+                        <button type="button" onClick={copyQrUrl} className="h-9 px-3 rounded-lg bg-white border border-[#E4E4DF] text-xs font-bold flex items-center gap-1.5">
+                          {qrModal.copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{qrModal.copied ? "Copied" : "Copy link"}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <details className="lg:hidden rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] p-3">
+                  <summary className="text-xs font-bold text-[#5C5C57] cursor-pointer list-none flex items-center justify-between">
+                    <span>Need a link for another phone?</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </summary>
+                  <div className="pt-3 flex flex-col items-center gap-2">
+                    {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-40 h-40 rounded-xl bg-white p-2" />}
+                    {qrModal.url && (
+                      <button type="button" onClick={copyQrUrl} className="w-full h-10 rounded-xl bg-white border border-[#E4E4DF] text-xs font-bold flex items-center justify-center gap-1.5">
+                        {qrModal.copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{qrModal.copied ? "Copied" : "Copy link"}</span>
+                      </button>
+                    )}
+                  </div>
+                </details>
+              </>
+            )}
           </div>
         </div>
       )}
 
       {/* N/A MODAL */}
       {naModal && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setNaModal(null); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-center justify-center p-4"
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1545,19 +1846,34 @@ export default function App() {
       {/* MULTI-SHOT LIVE CAMERA OVERLAY */}
       {cameraOpen && (
         <div className="fixed inset-0 z-[55] bg-[#141413] text-white flex flex-col">
-          <div className="px-4 py-3 flex items-center justify-between border-b border-white/10">
-            <div>
+          <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-white/10">
+            <div className="min-w-0">
               <div className="text-sm font-extrabold">Multi-Shot Site Camera</div>
-              <div className="text-xs text-white/65">{burstShots.length} photo{burstShots.length === 1 ? "" : "s"} snapped in this session</div>
+              <div className="text-xs text-white/65 tabular-nums">
+                {burstShots.length} snapped · {photoBlockerCount} photo blocker{photoBlockerCount === 1 ? "" : "s"} left
+              </div>
             </div>
-            <button type="button" onClick={stopCamera} className="h-10 px-4 rounded-full bg-white text-[#141413] text-xs font-extrabold">
+            <button type="button" onClick={stopCamera} className="h-10 px-4 rounded-full bg-white text-[#141413] text-xs font-extrabold shrink-0">
               Done
             </button>
           </div>
 
           <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
             {cameraError ? (
-              <div className="p-6 text-center text-sm text-white/80 max-w-xs">{cameraError}</div>
+              <div className="p-6 text-center space-y-4 max-w-xs">
+                <div className="text-sm text-white/85">{cameraError}</div>
+                <label className="relative overflow-hidden w-full h-12 rounded-2xl bg-white text-[#141413] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer">
+                  <Camera className="w-4 h-4" />
+                  <span>Open Device Camera</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                    onChange={(e) => { if (e.target.files?.length) void snapMultipleFiles(e.target.files); e.target.value = ""; }}
+                  />
+                </label>
+              </div>
             ) : (
               <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
             )}
@@ -1607,7 +1923,10 @@ export default function App() {
 
       {/* VISIT SOURCES DRAWER (Photos + Transcript & Voice Notes) */}
       {sourcesOpen && (
-        <div className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setSourcesOpen(null); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4"
+        >
           <div className="w-full max-w-xl max-h-[86dvh] rounded-t-3xl lg:rounded-3xl bg-white flex flex-col overflow-hidden shadow-2xl">
             <div className="p-4 border-b border-[#E4E4DF] space-y-3">
               <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
@@ -1642,7 +1961,12 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {data!.photos.map((p) => (
-                      <div key={p.id} className="rounded-2xl overflow-hidden border border-[#E4E4DF] bg-[#F6F6F4]">
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setLightboxPhoto(p)}
+                        className="text-left rounded-2xl overflow-hidden border border-[#E4E4DF] bg-[#F6F6F4] active:scale-[0.98] transition"
+                      >
                         <img src={p.url} alt={p.file} loading="lazy" className="w-full h-28 object-cover bg-[#1C1C1A]" />
                         <div className="p-2 space-y-1">
                           <div className="flex items-center justify-between gap-1">
@@ -1655,7 +1979,7 @@ export default function App() {
                             <div className="text-[10px] text-[#D94326] leading-tight">{p.issues.join(", ")}</div>
                           )}
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )
@@ -1674,6 +1998,33 @@ export default function App() {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* PHOTO LIGHTBOX */}
+      {lightboxPhoto && (
+        <div
+          onClick={() => setLightboxPhoto(null)}
+          className="fixed inset-0 z-[65] bg-black/90 flex flex-col items-center justify-center p-4 gap-3"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxPhoto(null)}
+            aria-label="Close photo preview"
+            className="self-end w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhoto.url}
+            alt={lightboxPhoto.file}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[78dvh] rounded-2xl object-contain"
+          />
+          <div className="text-xs text-white/80 font-bold text-center">
+            {lightboxPhoto.file}
+            {!lightboxPhoto.usable && lightboxPhoto.issues.length > 0 ? ` · ${lightboxPhoto.issues.join(", ")}` : ""}
           </div>
         </div>
       )}

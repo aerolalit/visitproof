@@ -94,6 +94,14 @@ export class VisitManager {
     return this.metas.find((m) => m.id === this.activeId) ?? this.metas[0];
   }
 
+  getMetaById(id: string): VisitMeta | null {
+    return this.metas.find((m) => m.id === id) ?? null;
+  }
+
+  getStateById(id: string): VisitState | null {
+    return this.states.get(id) ?? null;
+  }
+
   getActiveState(): VisitState {
     const st = this.states.get(this.activeId);
     if (st) return st;

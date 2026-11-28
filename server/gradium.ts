@@ -1,5 +1,14 @@
 import type { Blocker } from "./gate.ts";
+import { generateJson } from "./gemini.ts";
 import { HttpError, maskPii } from "./security.ts";
+
+const SPEECH_SUMMARY_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  required: ["script"],
+  properties: {
+    script: { type: "STRING" },
+  },
+};
 
 const DEFAULT_BASE_URL = "https://api.gradium.ai/api";
 const DEFAULT_VOICE_ID = "Bla6SbVMczYnOhfK";
@@ -43,6 +52,56 @@ export function buildBlockerSpeechText(blockers: Blocker[]): string {
 
   const text = parts.join(" ").trim();
   return text.length > MAX_TTS_CHARS ? `${text.slice(0, MAX_TTS_CHARS - 3)}...` : text;
+}
+
+export async function summarizeBlockersForSpeech(
+  blockers: Blocker[],
+  clientName?: string
+): Promise<string> {
+  if (blockers.length === 0) {
+    const place = clientName ? ` at ${clientName}` : "";
+    return `All clear${place}. Every required checklist item and photo is verified, so you are good to leave.`;
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return buildBlockerSpeechText(blockers);
+  }
+
+  try {
+    const compact = blockers.slice(0, 14).map((b) => ({
+      owner: b.owner,
+      kind: b.kind,
+      title: b.title,
+      reason: b.reason,
+    }));
+
+    const prompt = [
+      "You are a calm, helpful field copilot speaking aloud to a solar and heat pump consultant who is about to leave a customer's house.",
+      `Client: ${clientName || "this site visit"}`,
+      `Remaining blockers (${blockers.length} total): ${JSON.stringify(compact)}`,
+      "Write a short, natural spoken update (2 to 3 conversational sentences, maximum 55 words).",
+      "Rules:",
+      "- Start clearly: let them know they cannot leave yet and give the total count.",
+      "- Group similar items naturally instead of reading raw checklist titles or repeating words (for example: 'You still need three photos of the boiler room and the meter cabinet, and ask the homeowner to confirm property ownership').",
+      "- Plain spoken English only. No bullet points, no colons, no field codes, no markdown.",
+    ].join("\n");
+
+    const res = await generateJson<{ script: string }>({
+      thinking: "low",
+      timeoutMs: 12_000,
+      parts: [{ text: prompt }],
+      schema: SPEECH_SUMMARY_SCHEMA,
+    });
+
+    const script = res.data?.script?.replace(/\s+/g, " ").trim();
+    if (script && script.length >= 12) {
+      return script.length > MAX_TTS_CHARS ? `${script.slice(0, MAX_TTS_CHARS - 3)}...` : script;
+    }
+  } catch {
+    // Fall back to deterministic summary if Gemini is temporarily unavailable.
+  }
+
+  return buildBlockerSpeechText(blockers);
 }
 
 export function parseGradiumAsrNdjson(ndjson: string): string {

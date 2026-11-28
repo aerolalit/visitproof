@@ -10,12 +10,18 @@ describe("security", () => {
     assert.equal(maskPii("Date 11/02/1946 and mail test@example.com"), "Date [REDACTED_DATE] and mail [REDACTED_EMAIL]");
   });
 
-  it("signs and verifies capture tokens and rejects tampering", () => {
+  it("signs and verifies slot and visit-wide capture tokens and rejects tampering", () => {
     const secret = randomBytes(32);
-    const token = signCaptureToken(secret, "item-1", "part-2", 60_000);
-    assert.deepEqual(verifyCaptureToken(secret, token), { itemId: "item-1", partId: "part-2" });
-    assert.equal(verifyCaptureToken(secret, token + "x"), null);
-    assert.equal(verifyCaptureToken(randomBytes(32), token), null);
+    const slotToken = signCaptureToken(secret, "visit-1", "item-1", "part-2", 60_000);
+    assert.deepEqual(verifyCaptureToken(secret, slotToken), {
+      visitId: "visit-1",
+      itemId: "item-1",
+      partId: "part-2",
+    });
+    const visitToken = signCaptureToken(secret, "visit-1", undefined, undefined, 60_000);
+    assert.deepEqual(verifyCaptureToken(secret, visitToken), { visitId: "visit-1" });
+    assert.equal(verifyCaptureToken(secret, slotToken + "x"), null);
+    assert.equal(verifyCaptureToken(randomBytes(32), slotToken), null);
   });
 
   it("sanitizes untrusted filenames", () => {

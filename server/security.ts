@@ -129,18 +129,22 @@ export function sanitizeFilename(raw: string | undefined, fallback: string): str
 }
 
 type CapturePayload = {
-  itemId: string;
-  partId: string;
+  visitId: string;
+  itemId?: string;
+  partId?: string;
   exp: number;
 };
 
 export function signCaptureToken(
   secret: Buffer,
-  itemId: string,
-  partId: string,
+  visitId: string,
+  itemId?: string,
+  partId?: string,
   ttlMs = CAPTURE_TOKEN_TTL_MS
 ): string {
-  const payload: CapturePayload = { itemId, partId, exp: Date.now() + ttlMs };
+  const payload: CapturePayload = { visitId, exp: Date.now() + ttlMs };
+  if (itemId) payload.itemId = itemId;
+  if (partId) payload.partId = partId;
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = createHmac("sha256", secret).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
@@ -149,7 +153,7 @@ export function signCaptureToken(
 export function verifyCaptureToken(
   secret: Buffer,
   token: string
-): { itemId: string; partId: string } | null {
+): { visitId: string; itemId?: string; partId?: string } | null {
   if (!token || typeof token !== "string") return null;
   const dot = token.indexOf(".");
   if (dot <= 0 || dot === token.length - 1) return null;
@@ -161,14 +165,17 @@ export function verifyCaptureToken(
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Partial<CapturePayload>;
     if (
-      typeof parsed.itemId !== "string" ||
-      typeof parsed.partId !== "string" ||
+      typeof parsed.visitId !== "string" ||
+      !parsed.visitId ||
       typeof parsed.exp !== "number" ||
       parsed.exp <= Date.now()
     ) {
       return null;
     }
-    return { itemId: parsed.itemId, partId: parsed.partId };
+    const result: { visitId: string; itemId?: string; partId?: string } = { visitId: parsed.visitId };
+    if (typeof parsed.itemId === "string" && parsed.itemId) result.itemId = parsed.itemId;
+    if (typeof parsed.partId === "string" && parsed.partId) result.partId = parsed.partId;
+    return result;
   } catch {
     return null;
   }

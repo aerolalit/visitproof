@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import type { Candidate, Flag, PhotoAnalysis, Transcript } from "../shared/types.ts";
 import { generateJson } from "./gemini.ts";
-import { buildBlockerSpeechText, synthesizeSpeechWav, transcribeAudioWav } from "./gradium.ts";
+import { summarizeBlockersForSpeech, synthesizeSpeechWav, transcribeAudioWav } from "./gradium.ts";
 import { analyzePhotos } from "./photos.ts";
 import { analyzeTranscript } from "./transcript.ts";
 import {
@@ -187,6 +187,41 @@ export function createServer(options: ServerOptions = {}): http.Server {
   const manager = new VisitManager(checklistPath, persistPath);
   const ready = manager.init();
   const activeState = (): VisitState => manager.getActiveState();
+  const withActiveMeta = (st: VisitState) => ({
+    ...st.toPublicState(),
+    activeVisit: manager.getActiveMeta(),
+  });
+
+  type PendingCaptureSlot = {
+    itemId: string;
+    partId: string;
+    itemTitle: string;
+    partTitle: string;
+    description: string;
+  };
+
+  function getPendingPhotoSlots(st: VisitState): PendingCaptureSlot[] {
+    const seen = new Set<string>();
+    const out: PendingCaptureSlot[] = [];
+    for (const b of st.blockers) {
+      if (b.kind !== "photo") continue;
+      const item = st.items.find((i) => i.id === b.itemId && i.type === "Image");
+      if (!item) continue;
+      const partId = b.partId ?? (item.parts.length === 1 ? item.parts[0].id : "");
+      const key = `${item.id}::${partId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const part = item.parts.find((p) => p.id === partId);
+      out.push({
+        itemId: item.id,
+        partId,
+        itemTitle: item.title,
+        partTitle: part?.text ?? "",
+        description: part?.description || item.description || "",
+      });
+    }
+    return out;
+  }
 
   function checkAdminAuth(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
     if (!adminToken) return true;
@@ -347,18 +382,41 @@ export function createServer(options: ServerOptions = {}): http.Server {
   }
 
   async function handleCaptureUpload(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    const state = activeState();
     const token = url.searchParams.get("token") ?? "";
     const verified = verifyCaptureToken(captureSecret, token);
     if (!verified) {
       throw new HttpError(401, "Invalid or expired capture link");
     }
 
-    const item = state.items.find((i) => i.id === verified.itemId && i.type === "Image");
+    const state = manager.getStateById(verified.visitId);
+    if (!state) {
+      throw new HttpError(404, "Visit not found for this capture link");
+    }
+
+    let targetItemId = verified.itemId ?? url.searchParams.get("itemId") ?? "";
+    let targetPartId = verified.itemId ? (verified.partId ?? "") : (url.searchParams.get("partId") ?? "");
+    if (!targetItemId) {
+      const pending = getPendingPhotoSlots(state);
+      if (pending.length === 0) {
+        sendJson(res, 200, {
+          accepted: true,
+          reason: "All required photos are already complete.",
+          pendingSlots: [],
+        });
+        return;
+      }
+      targetItemId = pending[0].itemId;
+      targetPartId = pending[0].partId;
+    }
+
+    const item = state.items.find((i) => i.id === targetItemId && i.type === "Image");
     if (!item) {
       throw new HttpError(404, "Checklist photo item not found");
     }
-    const part = item.parts.find((p) => p.id === verified.partId);
+    if (!targetPartId && item.parts.length === 1) {
+      targetPartId = item.parts[0].id;
+    }
+    const part = item.parts.find((p) => p.id === targetPartId);
     if (item.parts.length > 0 && !part) {
       throw new HttpError(404, "Checklist photo slot not found");
     }
@@ -405,6 +463,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
         sendJson(res, 200, {
           accepted: false,
           reason: gateRes.data.reason?.trim() || "Photo does not meet the requirements. Please retake it.",
+          pendingSlots: verified.itemId ? undefined : getPendingPhotoSlots(state),
         });
         return;
       }
@@ -413,8 +472,8 @@ export function createServer(options: ServerOptions = {}): http.Server {
       // The gate is authoritative for the requested slot.
       analysis.usable = true;
       analysis.slots = [
-        ...analysis.slots.filter((s) => !(s.itemId === verified.itemId && s.partId === verified.partId)),
-        { itemId: verified.itemId, partId: verified.partId, confidence: 0.95 },
+        ...analysis.slots.filter((s) => !(s.itemId === targetItemId && s.partId === targetPartId)),
+        { itemId: targetItemId, partId: targetPartId, confidence: 0.95 },
       ];
 
       const stored: StoredPhoto = { id, file: displayFile, path: diskPath };
@@ -428,6 +487,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
           file: stored.file,
           url: `/photos/${encodeURIComponent(stored.id)}`,
         },
+        pendingSlots: verified.itemId ? [] : getPendingPhotoSlots(state),
       });
     } catch (err) {
       discard();
@@ -497,7 +557,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
       const state = activeState();
 
       if (method === "GET" && url.pathname === "/api/state") {
-        sendJson(res, 200, { ...state.toPublicState(), activeVisit: manager.getActiveMeta() });
+        sendJson(res, 200, withActiveMeta(state));
         return;
       }
 
@@ -518,7 +578,10 @@ export function createServer(options: ServerOptions = {}): http.Server {
       }
 
       if (method === "POST" && url.pathname === "/api/voice/speak-blockers") {
-        const speechText = buildBlockerSpeechText(state.blockers);
+        const speechText = await summarizeBlockersForSpeech(
+          state.blockers,
+          manager.getActiveMeta().clientName
+        );
         const wav = await synthesizeSpeechWav(speechText);
         res.writeHead(200, {
           ...SECURITY_HEADERS,
@@ -547,7 +610,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
           photoAnalyses: state.photoAnalyses,
           timings: { ...state.timings, voiceNote: secondsSince(tStart) },
         });
-        sendJson(res, 200, { ok: true, text: noteText, state: state.toPublicState() });
+        sendJson(res, 200, { ok: true, text: noteText, state: withActiveMeta(state) });
         return;
       }
 
@@ -555,7 +618,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
         const raw = await readJsonBody<unknown>(req, MAX_JSON_BYTES);
         const transcript = validateTranscript(raw);
         await state.setTranscript(transcript);
-        sendJson(res, 200, state.toPublicState());
+        sendJson(res, 200, withActiveMeta(state));
         return;
       }
 
@@ -612,7 +675,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
           issues: analysis.issues,
           description: analysis.description,
           slotsMatched: analysis.slots.length,
-          state: state.toPublicState(),
+          state: withActiveMeta(state),
         });
         return;
       }
@@ -641,7 +704,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
             itemId: item.id,
             notApplicableReason: body.notApplicableReason.trim(),
           });
-          sendJson(res, 200, state.toPublicState());
+          sendJson(res, 200, withActiveMeta(state));
           return;
         }
 
@@ -658,7 +721,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
             itemId: item.id,
             partIds: item.type === "Radio" ? selected.slice(0, 1) : selected,
           });
-          sendJson(res, 200, state.toPublicState());
+          sendJson(res, 200, withActiveMeta(state));
           return;
         }
 
@@ -670,7 +733,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
             itemId: item.id,
             text: body.text.trim(),
           });
-          sendJson(res, 200, state.toPublicState());
+          sendJson(res, 200, withActiveMeta(state));
           return;
         }
 
@@ -685,6 +748,18 @@ export function createServer(options: ServerOptions = {}): http.Server {
       if (method === "GET" && url.pathname === "/api/capture-link") {
         const itemId = url.searchParams.get("itemId") ?? "";
         let partId = url.searchParams.get("partId") ?? "";
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const base = publicUrl ? publicUrl.replace(/\/+$/, "") : `${proto}://${host}`;
+
+        if (!itemId) {
+          const pending = getPendingPhotoSlots(state);
+          const token = signCaptureToken(captureSecret, manager.activeId);
+          const captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
+          const qr = await QRCode.toDataURL(captureUrl, { margin: 2, width: 280 });
+          sendJson(res, 200, { url: captureUrl, qr, mode: "visit", pendingCount: pending.length });
+          return;
+        }
+
         const item = state.items.find((i) => i.id === itemId && i.type === "Image");
         if (!item) {
           throw new HttpError(404, "Image checklist item not found");
@@ -696,13 +771,11 @@ export function createServer(options: ServerOptions = {}): http.Server {
           throw new HttpError(404, "Image slot part not found");
         }
 
-        const token = signCaptureToken(captureSecret, item.id, partId);
-        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-        const base = publicUrl ? publicUrl.replace(/\/+$/, "") : `${proto}://${host}`;
+        const token = signCaptureToken(captureSecret, manager.activeId, item.id, partId);
         const captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
         const qr = await QRCode.toDataURL(captureUrl, { margin: 2, width: 280 });
 
-        sendJson(res, 200, { url: captureUrl, qr });
+        sendJson(res, 200, { url: captureUrl, qr, mode: "slot", pendingCount: 1 });
         return;
       }
 
@@ -712,17 +785,40 @@ export function createServer(options: ServerOptions = {}): http.Server {
         if (!verified) {
           throw new HttpError(401, "Invalid or expired capture link");
         }
-        const item = state.items.find((i) => i.id === verified.itemId && i.type === "Image");
+        const targetState = manager.getStateById(verified.visitId);
+        if (!targetState) {
+          throw new HttpError(404, "Visit not found");
+        }
+        const targetMeta = manager.getMetaById(verified.visitId);
+        const visitName = targetMeta?.clientName || "Site visit";
+
+        if (!verified.itemId) {
+          const pendingSlots = getPendingPhotoSlots(targetState);
+          sendJson(res, 200, {
+            visitName,
+            mode: "visit",
+            pendingSlots,
+          });
+          return;
+        }
+
+        const item = targetState.items.find((i) => i.id === verified.itemId && i.type === "Image");
         if (!item) {
           throw new HttpError(404, "Slot not found");
         }
         const part = item.parts.find((p) => p.id === verified.partId);
-        sendJson(res, 200, {
+        const slot: PendingCaptureSlot = {
           itemId: item.id,
-          partId: verified.partId,
+          partId: verified.partId ?? "",
           itemTitle: item.title,
           partTitle: part?.text ?? "",
           description: part?.description || item.description || "",
+        };
+        sendJson(res, 200, {
+          visitName,
+          mode: "slot",
+          pendingSlots: [slot],
+          ...slot,
         });
         return;
       }
