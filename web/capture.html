@@ -2,40 +2,65 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>VisitProof Photo Guide</title>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/capture.css">
   </head>
   <body>
-    <main class="capture-shell">
-      <div class="brand-group">
-        <h1 class="brand">VisitProof</h1>
-        <span id="visitMeta" class="meeting-name">Guided photo capture</span>
+    <div class="capture-page">
+      <header class="capture-header">
+        <div class="capture-header-inner">
+          <div class="capture-kicker">VisitProof Copilot</div>
+          <h1 id="visitMeta" class="capture-visit-title">Guided Photo Guide</h1>
+        </div>
+      </header>
+
+      <main class="capture-main">
+        <section id="progressStrip" class="progress-strip">
+          <div class="progress-top">
+            <div>
+              <div class="progress-label">Photo Checklist</div>
+              <h2 id="stepHeading" class="progress-heading">Loading...</h2>
+            </div>
+            <span id="progressPill" class="progress-pill">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </section>
+
+        <section id="slotCard" class="slot-card">
+          <div id="slotEyebrow" class="slot-eyebrow">Required photo</div>
+          <h2 id="slotTitle" class="slot-title">Loading photo checklist...</h2>
+          <p id="slotDesc" class="slot-desc"></p>
+        </section>
+
+        <div id="previewWrap" class="preview-wrap hidden">
+          <img id="previewImg" class="capture-preview" alt="Selected photo preview">
+        </div>
+
+        <div id="statusMsg" class="capture-status hidden" role="status" aria-live="polite"></div>
+
+        <section id="resultBox" class="capture-result hidden" aria-live="polite">
+          <h3 id="resultHeading" class="capture-result-heading"></h3>
+          <p id="resultReason" class="capture-result-reason"></p>
+        </section>
+      </main>
+
+      <div id="dockWrap" class="capture-dock-wrap">
+        <div class="capture-dock-inner">
+          <label id="cameraCta" class="camera-cta">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3"/>
+            </svg>
+            <span id="cameraCtaText">Take Photo</span>
+            <input id="cameraInput" type="file" accept="image/*" capture="environment">
+          </label>
+          <button id="skipBtn" class="secondary-btn hidden" type="button">Skip to another photo</button>
+        </div>
       </div>
-
-      <section class="capture-card">
-        <div id="stepBadge" class="capture-step-badge hidden"></div>
-        <h2 id="slotTitle" class="capture-slot-title">Loading photo checklist...</h2>
-        <p id="slotDesc" class="capture-slot-desc"></p>
-      </section>
-
-      <label id="cameraCta" class="camera-cta">
-        <span id="cameraCtaText">Take photo</span>
-        <input id="cameraInput" type="file" accept="image/*" capture="environment">
-      </label>
-
-      <button id="skipBtn" class="btn hidden" type="button">Skip to next photo</button>
-
-      <img id="previewImg" class="capture-preview hidden" alt="Selected photo preview">
-
-      <div id="statusMsg" class="capture-status hidden" role="status" aria-live="polite"></div>
-
-      <section id="resultBox" class="capture-result hidden" aria-live="polite">
-        <h3 id="resultHeading" class="capture-result-heading"></h3>
-        <p id="resultReason" class="capture-result-reason"></p>
-        <button id="retryBtn" class="btn" type="button">Take photo</button>
-      </section>
-    </main>
+    </div>
     <script type="module" src="/capture.js"></script>
   </body>
 </html>

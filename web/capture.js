@@ -3,19 +3,25 @@ const token = params.get("token") || "";
 
 const dom = {
   visitMeta: document.getElementById("visitMeta"),
-  stepBadge: document.getElementById("stepBadge"),
+  progressStrip: document.getElementById("progressStrip"),
+  stepHeading: document.getElementById("stepHeading"),
+  progressPill: document.getElementById("progressPill"),
+  progressFill: document.getElementById("progressFill"),
+  slotCard: document.getElementById("slotCard"),
+  slotEyebrow: document.getElementById("slotEyebrow"),
   slotTitle: document.getElementById("slotTitle"),
   slotDesc: document.getElementById("slotDesc"),
+  dockWrap: document.getElementById("dockWrap"),
   cameraCta: document.getElementById("cameraCta"),
   cameraCtaText: document.getElementById("cameraCtaText"),
   cameraInput: document.getElementById("cameraInput"),
   skipBtn: document.getElementById("skipBtn"),
+  previewWrap: document.getElementById("previewWrap"),
   previewImg: document.getElementById("previewImg"),
   statusMsg: document.getElementById("statusMsg"),
   resultBox: document.getElementById("resultBox"),
   resultHeading: document.getElementById("resultHeading"),
   resultReason: document.getElementById("resultReason"),
-  retryBtn: document.getElementById("retryBtn"),
 };
 
 let previewUrl = null;
@@ -33,49 +39,54 @@ function currentSlot() {
 
 function renderCurrentStep() {
   const slot = currentSlot();
+  const total = Math.max(initialTotal, completedCount + pendingSlots.length);
+  const pct = total > 0 ? Math.min(100, Math.round((completedCount / total) * 100)) : 100;
+
   if (!slot) {
-    dom.stepBadge.classList.remove("hidden");
-    dom.stepBadge.textContent = "All complete";
-    dom.slotTitle.textContent = "All photos complete!";
-    dom.slotDesc.textContent = "Thank you. Every required photo has been verified and sent to your consultant. You can close this page.";
-    dom.cameraCta.classList.add("hidden");
-    dom.skipBtn.classList.add("hidden");
+    dom.progressStrip.classList.add("complete");
+    dom.stepHeading.textContent = "All photos complete";
+    dom.progressPill.textContent = "100%";
+    dom.progressFill.style.width = "100%";
+
+    dom.slotCard.classList.add("complete");
+    dom.slotEyebrow.textContent = "Done";
+    dom.slotTitle.textContent = "Thank you! Everything is verified.";
+    dom.slotDesc.textContent =
+      "Every required photo has been checked and sent to your consultant. You can safely close this page.";
+    dom.dockWrap.classList.add("hidden");
     return;
   }
 
-  const label = slot.partTitle ? `${slot.itemTitle}: ${slot.partTitle}` : slot.itemTitle;
-  dom.slotTitle.textContent = label || "Take required photo";
-  dom.slotDesc.textContent = slot.description || "Make sure the subject is clearly visible and in focus.";
-  dom.cameraCta.classList.remove("hidden");
-  dom.cameraCtaText.textContent = "Take photo";
+  dom.progressStrip.classList.remove("complete");
+  dom.slotCard.classList.remove("complete");
+  dom.dockWrap.classList.remove("hidden");
 
-  if (mode === "visit" && initialTotal > 1) {
-    const stepNum = Math.min(initialTotal, completedCount + 1);
-    dom.stepBadge.classList.remove("hidden");
-    dom.stepBadge.textContent = `Photo ${stepNum} of ${initialTotal} (${pendingSlots.length} left)`;
-    dom.skipBtn.classList.toggle("hidden", pendingSlots.length <= 1);
-  } else {
-    dom.stepBadge.classList.add("hidden");
-    dom.skipBtn.classList.add("hidden");
-  }
+  const stepNum = Math.min(total, completedCount + 1);
+  dom.stepHeading.textContent =
+    total > 1 ? `Photo ${stepNum} of ${total}` : "1 required photo";
+  dom.progressPill.textContent = `${pct}%`;
+  dom.progressFill.style.width = `${Math.max(8, pct)}%`;
+
+  const label = slot.partTitle ? `${slot.itemTitle}: ${slot.partTitle}` : slot.itemTitle;
+  dom.slotEyebrow.textContent = total > 1 ? `Remaining: ${pendingSlots.length}` : "Required photo";
+  dom.slotTitle.textContent = label || "Take required photo";
+  dom.slotDesc.textContent =
+    slot.description || "Make sure the full subject is clearly visible, well lit, and in focus.";
+  dom.cameraCtaText.textContent = "Take Photo";
+  dom.skipBtn.classList.toggle("hidden", pendingSlots.length <= 1);
 }
 
-function showResult(accepted, reason, hasMore) {
+function showResult(accepted, reason) {
   dom.statusMsg.classList.add("hidden");
   dom.resultBox.classList.remove("hidden", "accepted", "refused");
   dom.resultBox.classList.add(accepted ? "accepted" : "refused");
-  dom.resultHeading.textContent = accepted ? "ACCEPTED" : "REFUSED";
+  dom.resultHeading.textContent = accepted ? "Photo accepted" : "Please retake";
   dom.resultReason.textContent =
-    reason || (accepted ? "Photo verified and added to the visit." : "Photo did not meet requirements.");
-  if (accepted && hasMore) {
-    dom.retryBtn.textContent = "Take next photo";
-    dom.retryBtn.classList.remove("hidden");
-  } else if (accepted) {
-    dom.retryBtn.classList.add("hidden");
-  } else {
-    dom.retryBtn.textContent = "Retake photo";
-    dom.retryBtn.classList.remove("hidden");
-  }
+    reason ||
+    (accepted
+      ? "Photo verified and added to the visit."
+      : "Photo did not meet requirements. Please retake it clearly.");
+  dom.cameraCtaText.textContent = accepted ? "Take Next Photo" : "Retake Photo";
 }
 
 function downscaleToJpeg(file, maxDim = 1600) {
@@ -111,22 +122,24 @@ function downscaleToJpeg(file, maxDim = 1600) {
 
 async function loadSlotInfo() {
   if (!token) {
+    dom.stepHeading.textContent = "Link unavailable";
     dom.slotTitle.textContent = "Invalid capture link";
     dom.slotDesc.textContent = "Missing token. Please open the link from your consultant again.";
-    dom.cameraCta.classList.add("hidden");
+    dom.dockWrap.classList.add("hidden");
     return;
   }
   try {
     const res = await fetch(`/api/capture-info?token=${encodeURIComponent(token)}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      dom.slotTitle.textContent = "Link unavailable";
-      dom.slotDesc.textContent = data.error || "This capture link has expired or is invalid.";
-      dom.cameraCta.classList.add("hidden");
+      dom.stepHeading.textContent = "Link unavailable";
+      dom.slotTitle.textContent = "Link expired or invalid";
+      dom.slotDesc.textContent = data.error || "Please ask your consultant for a fresh link.";
+      dom.dockWrap.classList.add("hidden");
       return;
     }
     if (data.visitName) {
-      dom.visitMeta.textContent = `${data.visitName} · Guided photos`;
+      dom.visitMeta.textContent = `${data.visitName} · Guided Photos`;
     }
     mode = data.mode || "slot";
     pendingSlots = Array.isArray(data.pendingSlots) ? data.pendingSlots : [];
@@ -135,8 +148,9 @@ async function loadSlotInfo() {
     completedCount = 0;
     renderCurrentStep();
   } catch {
-    dom.slotTitle.textContent = "Connection error";
-    dom.slotDesc.textContent = "Could not load photo instructions. Check your connection.";
+    dom.stepHeading.textContent = "Connection error";
+    dom.slotTitle.textContent = "Could not load photo guide";
+    dom.slotDesc.textContent = "Check your internet connection and reload this page.";
   }
 }
 
@@ -144,7 +158,7 @@ dom.skipBtn.addEventListener("click", () => {
   if (pendingSlots.length <= 1) return;
   currentIndex = (currentIndex + 1) % pendingSlots.length;
   dom.resultBox.classList.add("hidden");
-  dom.previewImg.classList.add("hidden");
+  dom.previewWrap.classList.add("hidden");
   renderCurrentStep();
 });
 
@@ -157,13 +171,14 @@ dom.cameraInput.addEventListener("change", async (e) => {
   dom.statusMsg.classList.remove("hidden");
   dom.statusMsg.textContent = "Checking photo quality...";
   dom.cameraInput.disabled = true;
+  dom.cameraCta.classList.add("disabled");
 
   try {
     const jpegBlob = await downscaleToJpeg(file, 1600);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(jpegBlob);
     dom.previewImg.src = previewUrl;
-    dom.previewImg.classList.remove("hidden");
+    dom.previewWrap.classList.remove("hidden");
 
     const qs = new URLSearchParams({ token });
     if (mode === "visit") {
@@ -188,22 +203,18 @@ dom.cameraInput.addEventListener("change", async (e) => {
         pendingSlots = pendingSlots.filter((s) => !(s.itemId === slot.itemId && s.partId === slot.partId));
       }
       currentIndex = 0;
-      showResult(true, reason, pendingSlots.length > 0);
       renderCurrentStep();
+      showResult(true, reason);
     } else {
-      showResult(false, reason, true);
+      showResult(false, reason);
     }
   } catch (err) {
-    showResult(false, err && err.message ? err.message : "Upload failed. Please try again.", true);
+    showResult(false, err && err.message ? err.message : "Upload failed. Please try again.");
   } finally {
     dom.cameraInput.disabled = false;
+    dom.cameraCta.classList.remove("disabled");
     e.target.value = "";
   }
-});
-
-dom.retryBtn.addEventListener("click", () => {
-  dom.resultBox.classList.add("hidden");
-  dom.cameraInput.click();
 });
 
 loadSlotInfo();

@@ -53,12 +53,14 @@ const STATIC_FILES: Record<string, { file: string; contentType: string }> = {
   "/styles.css": { file: "styles.css", contentType: "text/css; charset=utf-8" },
   "/capture.html": { file: "capture.html", contentType: "text/html; charset=utf-8" },
   "/capture.js": { file: "capture.js", contentType: "text/javascript; charset=utf-8" },
+  "/capture.css": { file: "capture.css", contentType: "text/css; charset=utf-8" },
 };
 
 const PUBLIC_WHEN_ADMIN_PATHS = new Set([
   "/healthz",
   "/capture.html",
   "/capture.js",
+  "/capture.css",
   "/styles.css",
   "/api/capture",
   "/api/capture-info",
