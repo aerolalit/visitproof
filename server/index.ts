@@ -27,6 +27,7 @@ import {
   verifyCaptureToken,
 } from "./security.ts";
 import { VisitState, type StoredPhoto } from "./state.ts";
+import { VisitManager } from "./visits.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -183,8 +184,9 @@ export function createServer(options: ServerOptions = {}): http.Server {
   const webDir = options.webDir ?? resolve("web");
 
   const captureSecret = randomBytes(32);
-  const state = new VisitState(checklistPath, persistPath);
-  const ready = checklistPath ? state.init() : Promise.resolve();
+  const manager = new VisitManager(checklistPath, persistPath);
+  const ready = manager.init();
+  const activeState = (): VisitState => manager.getActiveState();
 
   function checkAdminAuth(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
     if (!adminToken) return true;
@@ -220,6 +222,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
   }
 
   async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const state = activeState();
     if (state.running) {
       throw new HttpError(409, "Analysis is already running");
     }
@@ -344,6 +347,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
   }
 
   async function handleCaptureUpload(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const state = activeState();
     const token = url.searchParams.get("token") ?? "";
     const verified = verifyCaptureToken(captureSecret, token);
     if (!verified) {
@@ -454,8 +458,46 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "GET" && url.pathname === "/api/visits") {
+        sendJson(res, 200, manager.listVisits());
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/visits") {
+        const body = await readJsonBody<{ clientName?: string; subtitle?: string }>(req, MAX_JSON_BYTES);
+        if (!body.clientName || typeof body.clientName !== "string" || !body.clientName.trim()) {
+          throw new HttpError(400, "clientName is required");
+        }
+        const meta = await manager.createVisit(body.clientName, body.subtitle ?? "Site visit");
+        const st = activeState();
+        sendJson(res, 200, {
+          visit: meta,
+          visits: manager.listVisits(),
+          state: { ...st.toPublicState(), activeVisit: manager.getActiveMeta() },
+        });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/visits/select") {
+        const body = await readJsonBody<{ id?: string }>(req, MAX_JSON_BYTES);
+        if (!body.id || typeof body.id !== "string") {
+          throw new HttpError(400, "id is required");
+        }
+        const st = await manager.selectVisit(body.id);
+        if (!st) {
+          throw new HttpError(404, "Visit not found");
+        }
+        sendJson(res, 200, {
+          visits: manager.listVisits(),
+          state: { ...st.toPublicState(), activeVisit: manager.getActiveMeta() },
+        });
+        return;
+      }
+
+      const state = activeState();
+
       if (method === "GET" && url.pathname === "/api/state") {
-        sendJson(res, 200, state.toPublicState());
+        sendJson(res, 200, { ...state.toPublicState(), activeVisit: manager.getActiveMeta() });
         return;
       }
 

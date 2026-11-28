@@ -14,14 +14,41 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
+function svgIcon(paths, size = 20) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const ICONS = {
+  home: () => svgIcon(["m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M9 22V12h6v10"]),
+  shieldCheck: () => svgIcon(["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "m9 12 2 2 4-4"]),
+  camera: () => svgIcon(["M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z", "M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"], 16)
+};
+
 const state = {
+  screen: "visits", // "visits" | "visit"
+  visits: [],
+  visitsFilter: "ALL",
   data: null,
   activeTab: "gate",
   ownerFilter: "ALL",
   checklistFilter: "ALL",
   openAccordions: new Set(),
   initializedAccordions: false,
-  prevBlockerCount: null,
   selectedItemId: null,
   mobileDetailOpen: false,
   hasCustomUpload: false,
@@ -34,32 +61,34 @@ const state = {
 };
 
 const dom = {
+  viewVisits: document.getElementById("viewVisits"),
+  viewVisit: document.getElementById("viewVisit"),
+  visitsFilterStrip: document.getElementById("visitsFilterStrip"),
+  visitsList: document.getElementById("visitsList"),
+  visitsProofBtn: document.getElementById("visitsProofBtn"),
+  runSampleFromHomeBtn: document.getElementById("runSampleFromHomeBtn"),
+  newVisitBtn: document.getElementById("newVisitBtn"),
+  newVisitDialog: document.getElementById("newVisitDialog"),
+  newVisitForm: document.getElementById("newVisitForm"),
+  newVisitCancelBtn: document.getElementById("newVisitCancelBtn"),
+  clientNameInput: document.getElementById("clientNameInput"),
+  clientSubtitleInput: document.getElementById("clientSubtitleInput"),
+  backToVisitsBtn: document.getElementById("backToVisitsBtn"),
+  activeClientName: document.getElementById("activeClientName"),
   meetingName: document.getElementById("meetingName"),
-  uploadModalBtn: document.getElementById("uploadModalBtn"),
-  uploadDot: document.getElementById("uploadDot"),
-  analyzeBtn: document.getElementById("analyzeBtn"),
+  speakBlockersBtn: document.getElementById("speakBlockersBtn"),
   progressBar: document.getElementById("progressBar"),
   progressText: document.getElementById("progressText"),
   progressTimer: document.getElementById("progressTimer"),
   progressFill: document.getElementById("progressFill"),
   workspaceGrid: document.getElementById("workspaceGrid"),
-  onboardingCard: document.getElementById("onboardingCard"),
-  startRecordBtn: document.getElementById("startRecordBtn"),
-  startPhotoInput: document.getElementById("startPhotoInput"),
-  runSampleBtn: document.getElementById("runSampleBtn"),
-  onboardingUploadBtn: document.getElementById("onboardingUploadBtn"),
   gateBanner: document.getElementById("gateBanner"),
   gateHeadline: document.getElementById("gateHeadline"),
   gateMeta: document.getElementById("gateMeta"),
   readinessText: document.getElementById("readinessText"),
   readinessPct: document.getElementById("readinessPct"),
   readinessFill: document.getElementById("readinessFill"),
-  speakBlockersBtn: document.getElementById("speakBlockersBtn"),
-  voiceNoteBtn: document.getElementById("voiceNoteBtn"),
-  liveSnapInput: document.getElementById("liveSnapInput"),
-  liveSnapText: document.getElementById("liveSnapText"),
   livePhotoStrip: document.getElementById("livePhotoStrip"),
-  blockersSection: document.getElementById("blockersSection"),
   blockersCount: document.getElementById("blockersCount"),
   ownerFilters: document.getElementById("ownerFilters"),
   blockersList: document.getElementById("blockersList"),
@@ -73,6 +102,11 @@ const dom = {
   detailBackdrop: document.getElementById("detailBackdrop"),
   detailPanel: document.getElementById("detailPanel"),
   detailContent: document.getElementById("detailContent"),
+  liveSnapInput: document.getElementById("liveSnapInput"),
+  voiceNoteBtn: document.getElementById("voiceNoteBtn"),
+  uploadModalBtn: document.getElementById("uploadModalBtn"),
+  analyzeBtn: document.getElementById("analyzeBtn"),
+  analyzeBtnText: document.getElementById("analyzeBtnText"),
   uploadDialog: document.getElementById("uploadDialog"),
   uploadCloseBtn: document.getElementById("uploadCloseBtn"),
   uploadSummary: document.getElementById("uploadSummary"),
@@ -111,20 +145,45 @@ function showToast(msg) {
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
 function statusLabel(status) {
-  const map = {
-    filled: "Filled",
-    missing: "Missing",
-    conflict: "Conflict",
-    needs_human: "Needs review",
-    not_applicable: "N/A"
+  return ({ filled: "Filled", missing: "Missing", conflict: "Conflict", needs_human: "Needs review", not_applicable: "N/A" })[status] || status || "Missing";
+}
+
+function setScreen(screen) {
+  state.screen = screen;
+  dom.viewVisits.classList.toggle("hidden", screen !== "visits");
+  dom.viewVisit.classList.toggle("hidden", screen !== "visit");
+  if (screen === "visits") fetchVisits();
+}
+
+function setActiveTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  const panels = {
+    gate: document.getElementById("tabGate"),
+    checklist: document.getElementById("tabChecklist"),
+    flags: document.getElementById("tabFlags"),
+    proof: document.getElementById("tabProof")
   };
-  return map[status] || status || "Missing";
+  for (const [k, node] of Object.entries(panels)) {
+    if (node) node.classList.toggle("active", k === tab);
+  }
+  dom.workspaceGrid.classList.toggle("with-detail", tab !== "proof");
+  dom.detailPanel.classList.toggle("hidden", tab === "proof");
+}
+
+function setBadge(elD, elM, text, tone) {
+  for (const node of [elD, elM]) {
+    if (!node) continue;
+    node.textContent = text;
+    node.classList.remove("badge-danger", "badge-ok");
+    if (tone) node.classList.add(tone);
+  }
 }
 
 function getMaps(data) {
@@ -147,47 +206,82 @@ function summarizeValue(item, res) {
     const partMap = new Map((item.parts || []).map((p) => [p.id, p.text]));
     return res.partIds.map((id) => partMap.get(id) || id).join(", ");
   }
-  if (res.text) return res.text;
-  return res.note || "No value yet";
+  return res.text || res.note || "No value yet";
 }
 
-function setActiveTab(tab) {
-  state.activeTab = tab;
-  document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tab);
+function renderVisitsList() {
+  const list = state.visits || [];
+  dom.visitsFilterStrip.replaceChildren();
+  dom.visitsList.replaceChildren();
+
+  const cBlocked = list.filter((v) => v.blockersCount > 0 && (v.photoCount > 0 || v.segmentCount > 0)).length;
+  const cSafe = list.filter((v) => v.blockersCount === 0 && v.totalCount > 0).length;
+
+  for (const [key, label] of [
+    ["ALL", `All (${list.length})`],
+    ["BLOCKED", `Blocked (${cBlocked})`],
+    ["SAFE", `Safe (${cSafe})`]
+  ]) {
+    dom.visitsFilterStrip.append(
+      el("button", {
+        type: "button",
+        className: `filter-pill${state.visitsFilter === key ? " active" : ""}`,
+        text: label,
+        onClick: () => { state.visitsFilter = key; renderVisitsList(); }
+      })
+    );
+  }
+
+  const filtered = list.filter((v) => {
+    if (state.visitsFilter === "BLOCKED") return v.blockersCount > 0 && (v.photoCount > 0 || v.segmentCount > 0);
+    if (state.visitsFilter === "SAFE") return v.blockersCount === 0 && v.totalCount > 0;
+    return true;
   });
-  const panels = {
-    gate: document.getElementById("tabGate"),
-    checklist: document.getElementById("tabChecklist"),
-    flags: document.getElementById("tabFlags"),
-    proof: document.getElementById("tabProof")
-  };
-  for (const [k, node] of Object.entries(panels)) {
-    if (node) node.classList.toggle("active", k === tab);
-  }
-  const showDesktopSplit = tab !== "proof";
-  dom.workspaceGrid.classList.toggle("with-detail", showDesktopSplit);
-  if (tab === "proof") {
-    dom.detailPanel.classList.add("hidden");
-  } else {
-    dom.detailPanel.classList.remove("hidden");
-  }
-}
 
-function setBadge(elDesktop, elMobile, text, tone) {
-  for (const node of [elDesktop, elMobile]) {
-    if (!node) continue;
-    node.textContent = text;
-    node.classList.remove("badge-danger", "badge-ok");
-    if (tone) node.classList.add(tone);
+  if (filtered.length === 0) {
+    dom.visitsList.append(el("div", { className: "empty-state", text: "No visits in this filter yet." }));
+    return;
   }
-}
 
-function isUnanalyzed(data) {
-  const hasSegs = (data.segments || []).length > 0;
-  const hasPhotos = (data.photos || []).length > 0;
-  const hasAnyFilled = (data.results || []).some((r) => r.status !== "missing");
-  return !hasSegs && !hasPhotos && !hasAnyFilled && !data.running && !state.analyzing && !recorderState;
+  for (const v of filtered) {
+    const started = v.photoCount > 0 || v.segmentCount > 0 || v.readyCount > 0;
+    const avatarTone = !started ? "neutral" : v.blockersCount === 0 ? "green" : "red";
+    const chipClass = !started ? "chip-not_applicable" : v.blockersCount === 0 ? "chip-filled" : "chip-missing";
+    const chipText = !started ? "New" : v.blockersCount === 0 ? "Safe" : `${v.blockersCount} left`;
+
+    dom.visitsList.append(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "visit-card",
+          onClick: () => openClientVisit(v.id)
+        },
+        el(
+          "div",
+          { className: "visit-card-top" },
+          el(
+            "div",
+            { className: "visit-card-id" },
+            el("div", { className: `visit-avatar ${avatarTone}` }, avatarTone === "green" ? ICONS.shieldCheck() : ICONS.home()),
+            el(
+              "div",
+              {},
+              el("div", { className: "visit-title", text: v.clientName }),
+              el("div", { className: "visit-sub", text: v.subtitle || "Site visit" })
+            )
+          ),
+          el("span", { className: `chip ${chipClass}`, text: chipText })
+        ),
+        el(
+          "div",
+          { className: "visit-card-foot" },
+          el("span", { text: `${v.photoCount} photos · ${v.readyCount}/${v.totalCount} ready` }),
+          el("span", { className: "visit-open-cta", text: "Open ->" })
+        )
+      )
+    );
+  }
 }
 
 function renderProgress(progress, running) {
@@ -195,30 +289,22 @@ function renderProgress(progress, running) {
     dom.progressBar.classList.remove("hidden");
     const p = progress || { photosDone: 0, photosTotal: 0, transcriptDone: false };
     const tState = p.transcriptDone ? "Transcript done" : "Analyzing transcript";
-    dom.progressText.textContent = p.photosTotal > 0
-      ? `Photos ${p.photosDone} of ${p.photosTotal} · ${tState}`
-      : tState;
-    const stepsTotal = (p.photosTotal || 0) + 1;
-    const stepsDone = (p.photosDone || 0) + (p.transcriptDone ? 1 : 0);
-    const pct = Math.max(12, Math.min(98, Math.round((stepsDone / stepsTotal) * 100)));
+    dom.progressText.textContent = p.photosTotal > 0 ? `Photos ${p.photosDone} of ${p.photosTotal} · ${tState}` : tState;
+    const pct = Math.max(12, Math.min(98, Math.round((((p.photosDone || 0) + (p.transcriptDone ? 1 : 0)) / ((p.photosTotal || 0) + 1)) * 100)));
     dom.progressFill.style.width = `${pct}%`;
     dom.analyzeBtn.disabled = true;
-    dom.analyzeBtn.textContent = "Analyzing...";
+    dom.analyzeBtnText.textContent = "Checking...";
     if (!state.timerId) {
       state.analyzeStartMs = state.analyzeStartMs || Date.now();
       state.timerId = setInterval(() => {
-        const elapsed = ((Date.now() - state.analyzeStartMs) / 1000).toFixed(1);
-        dom.progressTimer.textContent = `${elapsed}s`;
+        dom.progressTimer.textContent = `${((Date.now() - state.analyzeStartMs) / 1000).toFixed(1)}s`;
       }, 100);
     }
   } else {
     dom.progressBar.classList.add("hidden");
     dom.analyzeBtn.disabled = false;
-    dom.analyzeBtn.textContent = "Analyze";
-    if (state.timerId) {
-      clearInterval(state.timerId);
-      state.timerId = null;
-    }
+    dom.analyzeBtnText.textContent = "Check Visit";
+    if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
     state.analyzeStartMs = 0;
   }
 }
@@ -228,59 +314,43 @@ function renderGateAndBadges(data, maps) {
   const n = blockers.length;
   const items = (data.items || []).filter((it) => it.type !== "Title" && it.type !== "Description" && it.type !== "Signature");
   let readyCount = 0;
-  let actionCount = 0;
   for (const it of items) {
     const st = maps.resultById.get(it.id)?.status || "missing";
     if (st === "filled" || st === "not_applicable") readyCount++;
-    else actionCount++;
   }
   const pct = items.length > 0 ? Math.round((readyCount / items.length) * 100) : 0;
 
-  const showOnboarding = isUnanalyzed(data);
-  dom.onboardingCard.classList.toggle("hidden", !showOnboarding);
-  dom.gateBanner.classList.toggle("hidden", showOnboarding);
-  dom.blockersSection.classList.toggle("hidden", showOnboarding);
+  dom.activeClientName.textContent = (data.activeVisit && data.activeVisit.clientName) || "Site Visit";
+  dom.meetingName.textContent = data.meetingName || (data.activeVisit && data.activeVisit.subtitle) || "Site visit";
 
   dom.gateBanner.classList.toggle("gate-red", n > 0);
   dom.gateBanner.classList.toggle("gate-green", n === 0);
-  if (state.prevBlockerCount !== null && state.prevBlockerCount > 0 && n === 0) {
-    dom.gateBanner.classList.add("pulse-clear");
-    setTimeout(() => dom.gateBanner.classList.remove("pulse-clear"), 600);
-  }
-  state.prevBlockerCount = n;
-
-  dom.gateHeadline.textContent = n > 0
-    ? `Do not leave yet: ${n} blocker${n === 1 ? "" : "s"}`
-    : "Safe to leave";
+  dom.gateHeadline.textContent = n > 0 ? `Not yet: ${n} blocker${n === 1 ? "" : "s"}` : "Safe to leave";
 
   const photoCount = (data.photos || []).length;
   const segCount = (data.segments || []).length;
-  dom.gateMeta.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"}`;
+  dom.gateMeta.textContent = `${photoCount} photos · ${segCount} segments`;
   dom.uploadSummary.textContent = `${photoCount} photo${photoCount === 1 ? "" : "s"} · ${segCount} transcript segment${segCount === 1 ? "" : "s"} loaded`;
-  dom.uploadDot.classList.toggle("hidden", !state.hasCustomUpload);
-
-  if (dom.livePhotoStrip) {
-    const photos = data.photos || [];
-    dom.livePhotoStrip.classList.toggle("hidden", showOnboarding || photos.length === 0);
-    dom.livePhotoStrip.replaceChildren(
-      ...photos.slice(-12).map((p) =>
-        el("img", {
-          src: p.url,
-          alt: p.file,
-          title: p.usable ? p.file : `${p.file} (unusable: ${(p.issues || []).join(", ")})`,
-          className: `photo-thumb${p.usable ? "" : " unusable"}`,
-          loading: "lazy"
-        })
-      )
-    );
-  }
-
-  dom.readinessText.textContent = `${readyCount} of ${items.length} items ready`;
+  dom.readinessText.textContent = `${readyCount} of ${items.length} ready`;
   dom.readinessPct.textContent = `${pct}%`;
   dom.readinessFill.style.width = `${pct}%`;
 
+  const photos = data.photos || [];
+  dom.livePhotoStrip.classList.toggle("hidden", photos.length === 0);
+  dom.livePhotoStrip.replaceChildren(
+    ...photos.slice(-12).map((p) =>
+      el("img", {
+        src: p.url,
+        alt: p.file,
+        title: p.usable ? p.file : `${p.file} (${(p.issues || []).join(", ")})`,
+        className: `photo-thumb${p.usable ? "" : " unusable"}`,
+        loading: "lazy"
+      })
+    )
+  );
+
   setBadge(dom.badgeGateDesktop, dom.badgeGateMobile, n > 0 ? String(n) : "OK", n > 0 ? "badge-danger" : "badge-ok");
-  setBadge(dom.badgeChecklistDesktop, dom.badgeChecklistMobile, `${readyCount}/${items.length}`, actionCount === 0 && items.length > 0 ? "badge-ok" : null);
+  setBadge(dom.badgeChecklistDesktop, dom.badgeChecklistMobile, `${readyCount}/${items.length}`, readyCount === items.length && items.length > 0 ? "badge-ok" : null);
   const flagCount = (data.flags || []).length;
   setBadge(dom.badgeFlagsDesktop, dom.badgeFlagsMobile, String(flagCount), flagCount > 0 ? "badge-danger" : null);
 }
@@ -297,18 +367,13 @@ function renderBlockers(data, maps) {
   }
 
   const ownerCounts = new Map();
-  const canonicalOrder = ["Consultant on site", "Ask the homeowner", "Electrician"];
+  const canonical = ["Consultant on site", "Ask the homeowner", "Electrician"];
   for (const b of blockers) {
     const owner = b.owner || "Unassigned";
     ownerCounts.set(owner, (ownerCounts.get(owner) || 0) + 1);
   }
-  const owners = [
-    ...canonicalOrder.filter((o) => ownerCounts.has(o)),
-    ...[...ownerCounts.keys()].filter((o) => !canonicalOrder.includes(o))
-  ];
-  if (state.ownerFilter !== "ALL" && !ownerCounts.has(state.ownerFilter)) {
-    state.ownerFilter = "ALL";
-  }
+  const owners = [...canonical.filter((o) => ownerCounts.has(o)), ...[...ownerCounts.keys()].filter((o) => !canonical.includes(o))];
+  if (state.ownerFilter !== "ALL" && !ownerCounts.has(state.ownerFilter)) state.ownerFilter = "ALL";
 
   dom.ownerFilters.append(
     el("button", {
@@ -329,10 +394,7 @@ function renderBlockers(data, maps) {
     );
   }
 
-  const filtered = state.ownerFilter === "ALL"
-    ? blockers
-    : blockers.filter((b) => (b.owner || "Unassigned") === state.ownerFilter);
-
+  const filtered = state.ownerFilter === "ALL" ? blockers : blockers.filter((b) => (b.owner || "Unassigned") === state.ownerFilter);
   const byOwner = new Map();
   for (const b of filtered) {
     const owner = b.owner || "Unassigned";
@@ -351,9 +413,8 @@ function renderBlockers(data, maps) {
         actions.append(el("button", {
           type: "button",
           className: "btn btn-primary btn-main",
-          text: "Take photo",
           onClick: () => openQrDialog(b.itemId, b.partId, b.title)
-        }));
+        }, ICONS.camera(), el("span", { text: "Take photo" })));
       }
       actions.append(el("button", {
         type: "button",
@@ -390,12 +451,7 @@ function renderBlockers(data, maps) {
 function buildQuoteNode(ev, segments) {
   const seg = typeof ev.segmentIndex === "number" ? segments[ev.segmentIndex] : null;
   const speaker = seg && seg.speaker ? seg.speaker : "Speaker";
-  return el(
-    "div",
-    { className: "quote-card" },
-    el("div", { className: "quote-meta", text: `${formatTime(ev.timeSeconds)} · ${speaker}` }),
-    el("div", { text: ev.quote || "" })
-  );
+  return el("div", { className: "quote-card" }, el("div", { className: "quote-meta", text: `${formatTime(ev.timeSeconds)} · ${speaker}` }), el("div", { text: ev.quote || "" }));
 }
 
 function buildPhotoEvidenceNode(photoUrl, caption, box) {
@@ -404,12 +460,12 @@ function buildPhotoEvidenceNode(photoUrl, caption, box) {
   if (Array.isArray(box) && box.length === 4) {
     const [ymin, xmin, ymax, xmax] = box.map((v) => Math.max(0, Math.min(1000, Number(v) || 0)));
     if (xmax > xmin && ymax > ymin) {
-      const svgNS = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(svgNS, "svg");
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
       svg.setAttribute("viewBox", "0 0 1000 1000");
       svg.setAttribute("preserveAspectRatio", "none");
       svg.setAttribute("class", "photo-overlay");
-      const rect = document.createElementNS(svgNS, "rect");
+      const rect = document.createElementNS(ns, "rect");
       rect.setAttribute("x", String(xmin));
       rect.setAttribute("y", String(ymin));
       rect.setAttribute("width", String(xmax - xmin));
@@ -419,8 +475,7 @@ function buildPhotoEvidenceNode(photoUrl, caption, box) {
       frame.append(svg);
     }
   }
-  const wrap = el("div", { className: "photo-box-wrap" }, frame);
-  const card = el("div", { className: "photo-evidence-card" }, wrap);
+  const card = el("div", { className: "photo-evidence-card" }, el("div", { className: "photo-box-wrap" }, frame));
   if (caption) card.append(el("div", { className: "photo-caption", text: caption }));
   return card;
 }
@@ -444,13 +499,12 @@ function renderChecklist(data, maps) {
     else cAction++;
   }
 
-  const filterDefs = [
+  for (const [key, label] of [
     ["ALL", `All (${allItems.length})`],
     ["ACTION", `Needs action (${cAction})`],
     ["FILLED", `Filled (${cFilled})`],
     ["NA", `N/A (${cNa})`]
-  ];
-  for (const [key, label] of filterDefs) {
+  ]) {
     dom.checklistFilters.append(
       el("button", {
         type: "button",
@@ -490,9 +544,7 @@ function renderChecklist(data, maps) {
 
   if (!state.initializedAccordions) {
     for (const blk of blocks.values()) {
-      if (blk.ready < blk.total || blocks.size <= 2) {
-        state.openAccordions.add(blk.key);
-      }
+      if (blk.ready < blk.total || blocks.size <= 2) state.openAccordions.add(blk.key);
     }
     state.initializedAccordions = true;
   }
@@ -509,23 +561,17 @@ function renderChecklist(data, maps) {
 
         if (status === "not_applicable") {
           const quotes = (res && res.evidence || []).filter((e) => e.kind === "quote");
-          const naBody = el(
-            "div",
-            { className: "na-body" },
-            el("div", { text: res.note || "Marked not applicable" }),
-            ...quotes.map((q) => buildQuoteNode(q, segments)),
-            el("div", {}, el("button", {
-              type: "button",
-              className: "btn btn-sm",
-              text: "Inspect / edit",
-              onClick: () => selectItem(item.id, true)
-            }))
-          );
           body.append(el(
             "details",
             { className: "na-details" },
             el("summary", {}, el("span", { text: item.title }), el("span", { className: "chip chip-not_applicable", text: "N/A" })),
-            naBody
+            el(
+              "div",
+              { className: "na-body" },
+              el("div", { text: res.note || "Marked not applicable" }),
+              ...quotes.map((q) => buildQuoteNode(q, segments)),
+              el("div", {}, el("button", { type: "button", className: "btn btn-sm", text: "Inspect / edit", onClick: () => selectItem(item.id, true) }))
+            )
           ));
           continue;
         }
@@ -541,12 +587,7 @@ function renderChecklist(data, maps) {
             "div",
             { className: "item-row-top" },
             el("span", { className: "item-title", text: item.title }),
-            el(
-              "div",
-              { className: "item-badges" },
-              conf ? el("span", { className: "chip chip-conf", text: conf }) : null,
-              el("span", { className: `chip chip-${status}`, text: statusLabel(status) })
-            )
+            el("div", { className: "item-badges" }, conf ? el("span", { className: "chip chip-conf", text: conf }) : null, el("span", { className: `chip chip-${status}`, text: statusLabel(status) }))
           ),
           el("div", { className: "item-value", text: summarizeValue(item, res) })
         ));
@@ -556,17 +597,10 @@ function renderChecklist(data, maps) {
     const acc = el(
       "details",
       { className: "block-accordion" },
-      el(
-        "summary",
-        {},
-        el("span", { text: block.name }),
-        el("span", { className: "count-pill", text: `${block.ready}/${block.total} ready` })
-      ),
+      el("summary", {}, el("span", { text: block.name }), el("span", { className: "count-pill", text: `${block.ready}/${block.total} ready` })),
       body
     );
-    if (state.openAccordions.has(block.key) || state.checklistFilter !== "ALL") {
-      acc.open = true;
-    }
+    if (state.openAccordions.has(block.key) || state.checklistFilter !== "ALL") acc.open = true;
     acc.addEventListener("toggle", () => {
       if (acc.open) state.openAccordions.add(block.key);
       else state.openAccordions.delete(block.key);
@@ -579,12 +613,10 @@ function renderFlags(data, maps) {
   const flags = data.flags || [];
   dom.flagsCount.textContent = String(flags.length);
   dom.flagsList.replaceChildren();
-
   if (flags.length === 0) {
     dom.flagsList.append(el("div", { className: "empty-state", text: "No risk flags raised yet." }));
     return;
   }
-
   const segments = data.segments || [];
   for (const flag of flags) {
     const card = el(
@@ -593,21 +625,14 @@ function renderFlags(data, maps) {
       el("div", { className: "flag-top" }, el("span", { className: `chip chip-${flag.level || "low"}`, text: flag.level || "info" })),
       el("p", { className: "flag-text", text: flag.text || "" })
     );
-
     if (flag.itemIds && flag.itemIds.length > 0) {
       const links = el("div", { className: "flag-links" });
       for (const id of flag.itemIds) {
         const it = maps.itemById.get(id);
-        links.append(el("button", {
-          type: "button",
-          className: "btn btn-sm",
-          text: it ? it.title : id,
-          onClick: () => selectItem(id, true)
-        }));
+        links.append(el("button", { type: "button", className: "btn btn-sm", text: it ? it.title : id, onClick: () => selectItem(id, true) }));
       }
       card.append(links);
     }
-
     for (const ev of flag.evidence || []) {
       if (ev.kind === "quote") card.append(buildQuoteNode(ev, segments));
       else if (ev.kind === "photo") {
@@ -653,20 +678,8 @@ function renderDetail(data, maps) {
   const segments = data.segments || [];
 
   dom.detailContent.append(
-    el(
-      "div",
-      { className: "detail-header" },
-      el("h3", { className: "detail-title", text: item.title }),
-      el("button", { type: "button", className: "btn btn-sm", text: "Close", onClick: closeMobileDetail })
-    ),
-    el(
-      "div",
-      { className: "item-badges" },
-      el("span", { className: `chip chip-${status}`, text: statusLabel(status) }),
-      res && typeof res.confidence === "number" && res.confidence > 0
-        ? el("span", { className: "chip chip-conf", text: `Confidence ${Math.round(res.confidence * 100)}%` })
-        : null
-    )
+    el("div", { className: "detail-header" }, el("h3", { className: "detail-title", text: item.title }), el("button", { type: "button", className: "btn btn-sm", text: "Close", onClick: closeMobileDetail })),
+    el("div", { className: "item-badges" }, el("span", { className: `chip chip-${status}`, text: statusLabel(status) }), res && typeof res.confidence === "number" && res.confidence > 0 ? el("span", { className: "chip chip-conf", text: `Confidence ${Math.round(res.confidence * 100)}%` }) : null)
   );
 
   if (item.description) dom.detailContent.append(el("p", { className: "detail-desc", text: item.description }));
@@ -682,17 +695,14 @@ function renderDetail(data, maps) {
   const attachedImages = (res && res.images) || [];
   if (photoEvs.length > 0 || attachedImages.length > 0) {
     dom.detailContent.append(el("div", { className: "sub-heading", text: "Photo evidence" }));
-    const shownFiles = new Set();
+    const shown = new Set();
     for (const ev of photoEvs) {
       const ph = maps.photoByFile.get(ev.file);
-      if (ph) {
-        shownFiles.add(ph.file);
-        dom.detailContent.append(buildPhotoEvidenceNode(ph.url, ev.note || ph.file, ev.box));
-      }
+      if (ph) { shown.add(ph.file); dom.detailContent.append(buildPhotoEvidenceNode(ph.url, ev.note || ph.file, ev.box)); }
     }
     const partMap = new Map((item.parts || []).map((p) => [p.id, p.text]));
     for (const img of attachedImages) {
-      if (shownFiles.has(img.file)) continue;
+      if (shown.has(img.file)) continue;
       const ph = maps.photoByFile.get(img.file);
       if (ph) dom.detailContent.append(buildPhotoEvidenceNode(ph.url, partMap.get(img.partId) || ph.file, null));
     }
@@ -709,62 +719,32 @@ function renderDetail(data, maps) {
         "div",
         { className: "image-slot-row" },
         el("div", {}, el("div", { text: part.text || item.title }), el("div", { className: "item-value", text: hasImg ? "Photo attached" : "Missing photo" })),
-        el("button", {
-          type: "button",
-          className: "btn btn-primary btn-sm",
-          text: "Take photo",
-          onClick: () => openQrDialog(item.id, part.id || null, part.text || item.title)
-        })
+        el("button", { type: "button", className: "btn btn-primary btn-sm", text: "Take photo", onClick: () => openQrDialog(item.id, part.id || null, part.text || item.title) })
       ));
     }
-    form.append(el(
-      "div",
-      { className: "form-actions" },
-      el("button", { type: "button", className: "btn", text: "Mark N/A", onClick: () => openNaDialog(item.id, item.title) })
-    ));
+    form.append(el("div", { className: "form-actions" }, el("button", { type: "button", className: "btn", text: "Mark N/A", onClick: () => openNaDialog(item.id, item.title) })));
   } else if (item.type === "Radio" || item.type === "Checkbox") {
     const inputType = item.type === "Radio" ? "radio" : "checkbox";
     const selectedSet = new Set((res && res.partIds) || []);
     for (const part of item.parts || []) {
-      const inp = el("input", {
-        type: inputType,
-        name: `part_${item.id}`,
-        value: part.id,
-        onChange: () => { state.formDirty = true; }
-      });
+      const inp = el("input", { type: inputType, name: `part_${item.id}`, value: part.id, onChange: () => { state.formDirty = true; } });
       inp.checked = selectedSet.has(part.id);
       form.append(el("label", { className: "choice-label" }, inp, el("span", { text: part.text })));
     }
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const checked = [...form.querySelectorAll("input:checked")].map((i) => i.value);
-      await submitOverride({ itemId: item.id, partIds: checked });
+      await submitOverride({ itemId: item.id, partIds: [...form.querySelectorAll("input:checked")].map((i) => i.value) });
     });
-    form.append(el(
-      "div",
-      { className: "form-actions" },
-      el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
-      el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })
-    ));
+    form.append(el("div", { className: "form-actions" }, el("button", { type: "submit", className: "btn btn-primary", text: "Save & Clear" }), el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })));
   } else {
-    const textarea = el("textarea", {
-      className: "text-input",
-      rows: "3",
-      placeholder: "Enter answer...",
-      onInput: () => { state.formDirty = true; }
-    });
+    const textarea = el("textarea", { className: "text-input", rows: "3", placeholder: "Enter answer...", onInput: () => { state.formDirty = true; } });
     textarea.value = (res && res.text) || "";
     form.append(textarea);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       await submitOverride({ itemId: item.id, text: textarea.value.trim() });
     });
-    form.append(el(
-      "div",
-      { className: "form-actions" },
-      el("button", { type: "submit", className: "btn btn-primary", text: "Save answer" }),
-      el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })
-    ));
+    form.append(el("div", { className: "form-actions" }, el("button", { type: "submit", className: "btn btn-primary", text: "Save & Clear" }), el("button", { type: "button", className: "btn", text: "N/A", onClick: () => openNaDialog(item.id, item.title) })));
   }
 
   dom.detailContent.append(form);
@@ -772,16 +752,46 @@ function renderDetail(data, maps) {
 
 function renderAll(forceDetail = false) {
   if (!state.data) return;
-  const data = state.data;
-  const maps = getMaps(data);
-  dom.meetingName.textContent = data.meetingName || "Site visit copilot";
-  renderProgress(data.progress, data.running);
-  renderGateAndBadges(data, maps);
-  renderBlockers(data, maps);
-  renderChecklist(data, maps);
-  renderFlags(data, maps);
-  if (forceDetail || !state.formDirty) {
-    renderDetail(data, maps);
+  const maps = getMaps(state.data);
+  renderProgress(state.data.progress, state.data.running);
+  renderGateAndBadges(state.data, maps);
+  renderBlockers(state.data, maps);
+  renderChecklist(state.data, maps);
+  renderFlags(state.data, maps);
+  if (forceDetail || !state.formDirty) renderDetail(state.data, maps);
+}
+
+async function fetchVisits() {
+  try {
+    const res = await fetch("/api/visits", { cache: "no-store" });
+    if (!res.ok) return;
+    const body = await res.json();
+    state.visits = body.visits || [];
+    renderVisitsList();
+  } catch { /* ignore */ }
+}
+
+async function openClientVisit(id) {
+  try {
+    const res = await fetch("/api/visits/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id })
+    });
+    if (!res.ok) return;
+    const body = await res.json();
+    if (body.visits) state.visits = body.visits.visits || [];
+    if (body.state) {
+      state.data = body.state;
+      state.selectedItemId = null;
+      state.initializedAccordions = false;
+      state.openAccordions.clear();
+      setActiveTab("gate");
+      setScreen("visit");
+      renderAll(true);
+    }
+  } catch {
+    showToast("Could not open visit");
   }
 }
 
@@ -791,9 +801,7 @@ async function fetchState() {
     if (!res.ok) return;
     state.data = await res.json();
     renderAll(false);
-  } catch {
-    // Ignore transient poll errors
-  }
+  } catch { /* ignore */ }
 }
 
 async function submitOverride(payload) {
@@ -804,10 +812,7 @@ async function submitOverride(payload) {
       body: JSON.stringify(payload)
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showToast(body.error || "Could not save override");
-      return;
-    }
+    if (!res.ok) { showToast(body.error || "Could not save"); return; }
     state.formDirty = false;
     closeMobileDetail();
     showToast("Saved");
@@ -822,6 +827,8 @@ async function runAnalyze(forceDemo = false) {
   if (state.analyzing) return;
   state.analyzing = true;
   state.analyzeStartMs = Date.now();
+  setScreen("visit");
+  setActiveTab("gate");
   renderProgress({ photosDone: 0, photosTotal: 0, transcriptDone: false }, true);
 
   try {
@@ -848,15 +855,11 @@ async function runAnalyze(forceDemo = false) {
       for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line.startsWith("data:")) continue;
-        const jsonText = line.slice(5).trim();
-        if (!jsonText) continue;
         try {
-          const msg = JSON.parse(jsonText);
+          const msg = JSON.parse(line.slice(5).trim());
           if (msg.error) showToast(msg.error);
           if (msg.progress) renderProgress(msg.progress, !msg.done);
-        } catch {
-          // Ignore malformed SSE frame
-        }
+        } catch { /* ignore */ }
       }
     }
     showToast("Analysis complete");
@@ -866,6 +869,7 @@ async function runAnalyze(forceDemo = false) {
     state.analyzing = false;
     renderProgress(null, false);
     await fetchState();
+    await fetchVisits();
     renderAll(true);
   }
 }
@@ -873,22 +877,13 @@ async function runAnalyze(forceDemo = false) {
 async function uploadTranscript(file) {
   try {
     const text = await file.text();
-    const res = await fetch("/api/transcript", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: text
-    });
+    const res = await fetch("/api/transcript", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showToast(body.error || "Transcript upload failed");
-      return;
-    }
+    if (!res.ok) { showToast(body.error || "Transcript upload failed"); return; }
     state.hasCustomUpload = true;
     showToast("Transcript uploaded");
     await fetchState();
-  } catch {
-    showToast("Could not upload transcript");
-  }
+  } catch { showToast("Could not upload transcript"); }
 }
 
 async function uploadPhotos(files) {
@@ -897,20 +892,11 @@ async function uploadPhotos(files) {
     try {
       const res = await fetch("/api/photos", {
         method: "POST",
-        headers: {
-          "Content-Type": file.type || "application/octet-stream",
-          "x-filename": file.name
-        },
+        headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
         body: file
       });
       if (res.ok) uploaded++;
-      else {
-        const body = await res.json().catch(() => ({}));
-        showToast(body.error || `Failed to upload ${file.name}`);
-      }
-    } catch {
-      showToast(`Error uploading ${file.name}`);
-    }
+    } catch { /* ignore */ }
   }
   if (uploaded > 0) {
     state.hasCustomUpload = true;
@@ -926,24 +912,29 @@ function downscaleToJpeg(file, maxDim = 1600) {
     img.onload = () => {
       URL.revokeObjectURL(url);
       const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.max(1, Math.round(img.naturalWidth * scale));
-      const h = Math.max(1, Math.round(img.naturalHeight * scale));
       const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error("JPEG encoding failed"));
-      }, "image/jpeg", 0.85);
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("JPEG failed"))), "image/jpeg", 0.85);
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Could not read image"));
-    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read image")); };
     img.src = url;
   });
+}
+
+async function snapLivePhoto(file) {
+  if (!file) return;
+  showToast("Analyzing snapped photo...");
+  try {
+    const jpeg = await downscaleToJpeg(file, 1600);
+    const res = await fetch("/api/photo-live", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: jpeg });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast(body.error || "Could not analyze photo"); return; }
+    state.hasCustomUpload = true;
+    if (body.state) { state.data = body.state; renderAll(true); } else { await fetchState(); }
+    showToast(body.usable ? `Photo saved (${body.slotsMatched || 0} slot matched)` : `Photo flagged: ${(body.issues || ["unclear"]).join(", ")}`);
+  } catch { showToast("Error capturing photo"); }
 }
 
 async function openQrDialog(itemId, partId, title) {
@@ -953,7 +944,6 @@ async function openQrDialog(itemId, partId, title) {
   dom.qrFallbackInput.value = "";
   state.activeCaptureToken = null;
   dom.qrDialog.showModal();
-
   try {
     const qs = new URLSearchParams({ itemId });
     if (partId) qs.set("partId", partId);
@@ -963,16 +953,8 @@ async function openQrDialog(itemId, partId, title) {
       dom.qrBody.replaceChildren(el("div", { className: "empty-state", text: data.error || "Could not create capture link" }));
       return;
     }
-    try {
-      const parsed = new URL(data.url, location.origin);
-      state.activeCaptureToken = parsed.searchParams.get("token");
-    } catch {
-      state.activeCaptureToken = null;
-    }
-    dom.qrBody.replaceChildren(
-      data.qr ? el("img", { src: data.qr, alt: "Capture QR code" }) : null,
-      el("a", { href: data.url, target: "_blank", rel: "noopener noreferrer", className: "qr-url", text: data.url })
-    );
+    try { state.activeCaptureToken = new URL(data.url, location.origin).searchParams.get("token"); } catch { state.activeCaptureToken = null; }
+    dom.qrBody.replaceChildren(data.qr ? el("img", { src: data.qr, alt: "Capture QR code" }) : null, el("a", { href: data.url, target: "_blank", rel: "noopener noreferrer", className: "qr-url", text: data.url }));
   } catch {
     dom.qrBody.replaceChildren(el("div", { className: "empty-state", text: "Network error creating capture link" }));
   }
@@ -991,31 +973,17 @@ function encodeWav16k(chunks, inputSampleRate) {
   for (const c of chunks) totalLen += c.length;
   const merged = new Float32Array(totalLen);
   let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
+  for (const c of chunks) { merged.set(c, offset); offset += c.length; }
   const targetRate = 16000;
   const ratio = inputSampleRate / targetRate;
   const outLen = Math.max(1, Math.floor(merged.length / ratio));
   const buf = new ArrayBuffer(44 + outLen * 2);
   const view = new DataView(buf);
-  const writeStr = (pos, s) => {
-    for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + outLen * 2, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, targetRate, true);
-  view.setUint32(28, targetRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, outLen * 2, true);
+  const writeStr = (pos, s) => { for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF"); view.setUint32(4, 36 + outLen * 2, true); writeStr(8, "WAVE"); writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeStr(36, "data"); view.setUint32(40, outLen * 2, true);
   for (let i = 0; i < outLen; i++) {
     const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
     view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
@@ -1027,25 +995,17 @@ let recorderState = null;
 
 async function speakBlockers() {
   dom.speakBlockersBtn.disabled = true;
-  dom.speakBlockersBtn.textContent = "Speaking...";
+  showToast("Speaking blockers...");
   try {
     const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      showToast(err.error || "Could not speak blockers");
-      return;
-    }
+    if (!res.ok) { const err = await res.json().catch(() => ({})); showToast(err.error || "Could not speak blockers"); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     audio.onended = () => URL.revokeObjectURL(url);
     await audio.play();
-  } catch {
-    showToast("Voice playback failed");
-  } finally {
-    dom.speakBlockersBtn.disabled = false;
-    dom.speakBlockersBtn.textContent = "Speak blockers";
-  }
+  } catch { showToast("Voice playback failed"); }
+  finally { dom.speakBlockersBtn.disabled = false; }
 }
 
 async function toggleVoiceNote() {
@@ -1058,34 +1018,19 @@ async function toggleVoiceNote() {
     rec.stream.getTracks().forEach((t) => t.stop());
     const sampleRate = rec.ctx.sampleRate;
     await rec.ctx.close().catch(() => {});
-
     dom.voiceNoteBtn.disabled = true;
-    dom.voiceNoteBtn.textContent = "Transcribing...";
+    showToast("Transcribing voice note...");
     try {
       const wav = encodeWav16k(rec.chunks, sampleRate);
-      const res = await fetch("/api/voice/note", {
-        method: "POST",
-        headers: { "Content-Type": "audio/wav" },
-        body: wav
-      });
+      const res = await fetch("/api/voice/note", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(body.error || "Voice note failed");
-      } else {
-        showToast(`Voice note added: "${String(body.text || "").slice(0, 60)}"`);
-        if (body.state) {
-          state.data = body.state;
-          renderAll(true);
-        } else {
-          await fetchState();
-        }
+      if (!res.ok) showToast(body.error || "Voice note failed");
+      else {
+        showToast(`Voice note: "${String(body.text || "").slice(0, 60)}"`);
+        if (body.state) { state.data = body.state; renderAll(true); } else { await fetchState(); }
       }
-    } catch {
-      showToast("Network error sending voice note");
-    } finally {
-      dom.voiceNoteBtn.disabled = false;
-      dom.voiceNoteBtn.textContent = "Voice note";
-    }
+    } catch { showToast("Network error sending voice note"); }
+    finally { dom.voiceNoteBtn.disabled = false; }
     return;
   }
 
@@ -1096,18 +1041,13 @@ async function toggleVoiceNote() {
     const source = ctx.createMediaStreamSource(stream);
     const processor = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];
-    processor.onaudioprocess = (ev) => {
-      chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
-    };
+    processor.onaudioprocess = (ev) => chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
     source.connect(processor);
     processor.connect(ctx.destination);
     recorderState = { stream, ctx, source, processor, chunks };
     dom.voiceNoteBtn.classList.add("recording");
-    dom.voiceNoteBtn.textContent = "Stop & apply";
-    showToast("Recording voice note...");
-  } catch {
-    showToast("Microphone access denied or unavailable");
-  }
+    showToast("Recording... tap Mic again to stop & apply");
+  } catch { showToast("Microphone access denied"); }
 }
 
 async function loadProofBoard() {
@@ -1128,115 +1068,78 @@ async function loadProofBoard() {
     for (const v of visits) {
       const checksEl = el("div", { className: "proof-checks" });
       for (const c of v.checks || []) {
-        checksEl.append(
-          el("span", {
-            className: `chip ${c.passed ? "chip-filled" : "chip-missing"}`,
-            text: `${c.passed ? "PASS" : "MISS"}: ${c.name}`
-          })
-        );
+        checksEl.append(el("span", { className: `chip ${c.passed ? "chip-filled" : "chip-missing"}`, text: `${c.passed ? "PASS" : "MISS"}: ${c.name}` }));
       }
-      const limitsEl =
-        v.honestFailures && v.honestFailures.length > 0
-          ? el("div", { className: "proof-limits", text: `Honest limits: ${v.honestFailures.join(" | ")}` })
-          : el("div", { className: "proof-limits proof-clean", text: "No misses on this visit." });
-
-      dom.proofBoardRoot.append(
-        el(
-          "div",
-          { className: "proof-card" },
-          el("div", { className: "proof-title", text: v.name }),
-          el(
-            "div",
-            { className: "proof-metrics" },
-            `Pipeline: ${v.pipelineChoiceScore} choices, ${v.pipelineTrapScore} traps (${v.pipelineSeconds}s, ${v.pipelineBlockers} blockers) | Plain prompt: ${v.baselineChoiceScore} choices, ${v.baselineTrapScore} traps (${v.baselineSeconds}s, no quotes/photos)`
-          ),
-          checksEl,
-          limitsEl
-        )
-      );
+      const limitsEl = v.honestFailures && v.honestFailures.length > 0
+        ? el("div", { className: "proof-limits", text: `Honest limits: ${v.honestFailures.join(" | ")}` })
+        : el("div", { className: "proof-limits proof-clean", text: "No misses on this visit." });
+      dom.proofBoardRoot.append(el(
+        "div",
+        { className: "proof-card" },
+        el("div", { className: "proof-title", text: v.name }),
+        el("div", { className: "proof-metrics", text: `Pipeline: ${v.pipelineChoiceScore} choices, ${v.pipelineTrapScore} traps (${v.pipelineSeconds}s, ${v.pipelineBlockers} blockers) | Plain prompt: ${v.baselineChoiceScore} choices (${v.baselineSeconds}s)` }),
+        checksEl,
+        limitsEl
+      ));
     }
-  } catch {
-    // Ignore proof board load failure
-  }
+  } catch { /* ignore */ }
 }
 
-// Navigation listeners
+// Event Wiring
 document.querySelectorAll(".tab-btn, .bottom-tab").forEach((btn) => {
   btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
 });
 
-async function snapLivePhoto(file) {
-  if (!file) return;
-  if (dom.liveSnapText) dom.liveSnapText.textContent = "Checking...";
-  showToast("Analyzing snapped photo...");
+dom.backToVisitsBtn.addEventListener("click", () => { closeMobileDetail(); setScreen("visits"); });
+dom.visitsProofBtn.addEventListener("click", () => { setScreen("visit"); setActiveTab("proof"); });
+dom.runSampleFromHomeBtn.addEventListener("click", () => { state.hasCustomUpload = false; runAnalyze(true); });
+dom.newVisitBtn.addEventListener("click", () => {
+  dom.clientNameInput.value = "";
+  dom.clientSubtitleInput.value = "";
+  dom.newVisitDialog.showModal();
+  dom.clientNameInput.focus();
+});
+dom.newVisitCancelBtn.addEventListener("click", () => dom.newVisitDialog.close());
+dom.newVisitForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const clientName = dom.clientNameInput.value.trim();
+  const subtitle = dom.clientSubtitleInput.value.trim() || "Site visit";
+  if (!clientName) return;
+  dom.newVisitDialog.close();
   try {
-    const jpeg = await downscaleToJpeg(file, 1600);
-    const res = await fetch("/api/photo-live", {
+    const res = await fetch("/api/visits", {
       method: "POST",
-      headers: { "Content-Type": "image/jpeg" },
-      body: jpeg
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientName, subtitle })
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showToast(body.error || "Could not analyze photo");
-      return;
-    }
-    state.hasCustomUpload = true;
+    if (!res.ok) { showToast(body.error || "Could not create visit"); return; }
+    if (body.visits) state.visits = body.visits.visits || [];
     if (body.state) {
       state.data = body.state;
+      state.hasCustomUpload = true;
+      state.selectedItemId = null;
+      setActiveTab("gate");
+      setScreen("visit");
       renderAll(true);
-    } else {
-      await fetchState();
+      showToast(`Started visit for ${clientName}`);
     }
-    if (!body.usable) {
-      showToast(`Photo flagged: ${(body.issues || ["unclear"]).join(", ")}`);
-    } else {
-      showToast(`Photo saved (${body.slotsMatched || 0} slot${body.slotsMatched === 1 ? "" : "s"} matched)`);
-    }
-  } catch {
-    showToast("Error capturing photo");
-  } finally {
-    if (dom.liveSnapText) dom.liveSnapText.textContent = "Snap photo";
-  }
-}
+  } catch { showToast("Network error creating visit"); }
+});
 
 dom.detailBackdrop.addEventListener("click", closeMobileDetail);
 dom.uploadModalBtn.addEventListener("click", () => dom.uploadDialog.showModal());
 dom.uploadCloseBtn.addEventListener("click", () => dom.uploadDialog.close());
-dom.onboardingUploadBtn.addEventListener("click", () => dom.uploadDialog.showModal());
-if (dom.startRecordBtn) {
-  dom.startRecordBtn.addEventListener("click", async () => {
-    dom.onboardingCard.classList.add("hidden");
-    dom.gateBanner.classList.remove("hidden");
-    dom.blockersSection.classList.remove("hidden");
-    await toggleVoiceNote();
-  });
-}
-if (dom.startPhotoInput) {
-  dom.startPhotoInput.addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) await snapLivePhoto(file);
-    e.target.value = "";
-  });
-}
-if (dom.liveSnapInput) {
-  dom.liveSnapInput.addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) await snapLivePhoto(file);
-    e.target.value = "";
-  });
-}
-dom.runSampleBtn.addEventListener("click", () => {
-  state.hasCustomUpload = false;
-  runAnalyze(true);
-});
-dom.uploadAnalyzeBtn.addEventListener("click", () => {
-  dom.uploadDialog.close();
-  runAnalyze(false);
-});
+dom.uploadAnalyzeBtn.addEventListener("click", () => { dom.uploadDialog.close(); runAnalyze(false); });
 dom.analyzeBtn.addEventListener("click", () => runAnalyze(false));
 dom.speakBlockersBtn.addEventListener("click", speakBlockers);
 dom.voiceNoteBtn.addEventListener("click", toggleVoiceNote);
+
+dom.liveSnapInput.addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (file) await snapLivePhoto(file);
+  e.target.value = "";
+});
 
 dom.transcriptInput.addEventListener("change", async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -1251,7 +1154,6 @@ dom.photosInput.addEventListener("change", async (e) => {
 });
 
 dom.qrCloseBtn.addEventListener("click", () => dom.qrDialog.close());
-
 dom.qrFallbackInput.addEventListener("change", async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file || !state.activeCaptureToken) return;
@@ -1275,15 +1177,11 @@ dom.qrFallbackInput.addEventListener("change", async (e) => {
     } else {
       dom.qrUploadStatus.textContent = `REFUSED: ${data.reason || data.error || "Photo did not meet requirements"}`;
     }
-  } catch {
-    dom.qrUploadStatus.textContent = "Upload failed. Please try again.";
-  } finally {
-    e.target.value = "";
-  }
+  } catch { dom.qrUploadStatus.textContent = "Upload failed. Please try again."; }
+  finally { e.target.value = ""; }
 });
 
 dom.naCancelBtn.addEventListener("click", () => dom.naDialog.close());
-
 dom.naForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const reason = dom.naReasonInput.value.trim();
@@ -1292,7 +1190,11 @@ dom.naForm.addEventListener("submit", async (e) => {
   await submitOverride({ itemId: state.naItemId, notApplicableReason: reason });
 });
 
-setActiveTab("gate");
+setScreen("visits");
+fetchVisits();
 fetchState();
 loadProofBoard();
-setInterval(fetchState, 3000);
+setInterval(() => {
+  if (state.screen === "visit") fetchState();
+  else fetchVisits();
+}, 3500);
