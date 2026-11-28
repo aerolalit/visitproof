@@ -180,6 +180,7 @@ export default function App() {
   const [progress, setProgress] = useState({ photosDone: 0, photosTotal: 0, transcriptDone: false });
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [transcribing, setTranscribing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -232,6 +233,9 @@ export default function App() {
     processor: ScriptProcessorNode;
     gain: GainNode;
     chunks: Float32Array[];
+    recognition?: { stop: () => void } | null;
+    chunkTimer?: number | null;
+    chunkBusy?: boolean;
   } | null>(null);
   const askRecorderRef = useRef<{
     stream: MediaStream;
@@ -590,8 +594,8 @@ export default function App() {
     }, "image/jpeg", 0.85);
   };
 
-  const snapMultipleFiles = async (files: FileList) => {
-    const queue = Array.from(files);
+  const snapMultipleFiles = async (files: File[]) => {
+    const queue = [...files];
     const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
       while (queue.length > 0) {
         const file = queue.shift();
@@ -780,6 +784,10 @@ export default function App() {
     if (!rec) return null;
     recorderRef.current = null;
     setRecording(false);
+    if (rec.chunkTimer) window.clearInterval(rec.chunkTimer);
+    try {
+      rec.recognition?.stop();
+    } catch { /* ignore */ }
     rec.processor.disconnect();
     rec.source.disconnect();
     rec.gain.disconnect();
@@ -791,6 +799,7 @@ export default function App() {
 
   const cancelVoiceNote = async () => {
     await cleanupRecorder();
+    setLiveTranscript("");
     showToast("Recording cancelled");
   };
 
@@ -798,9 +807,12 @@ export default function App() {
     if (transcribing) return;
     if (recorderRef.current) {
       const recorded = await cleanupRecorder();
-      if (!recorded || recorded.chunks.length === 0) return;
+      if (!recorded || recorded.chunks.length === 0) {
+        setLiveTranscript("");
+        return;
+      }
       setTranscribing(true);
-      showToast("Transcribing voice note...");
+      showToast("Finalizing with Gradium & updating checklist...");
       try {
         const wav = encodeWav16k(recorded.chunks, recorded.sampleRate);
         const res = await fetch("/api/voice/note", {
@@ -811,7 +823,7 @@ export default function App() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) showToast(body.error || "Voice note failed");
         else {
-          showToast(`Voice note: "${String(body.text || "").slice(0, 60)}"`);
+          showToast(`Saved note: "${String(body.text || "").slice(0, 60)}"`);
           if (body.state) {
             lastStateJson.current = JSON.stringify(body.state);
             setData(body.state);
@@ -822,6 +834,7 @@ export default function App() {
         showToast("Network error sending voice note");
       } finally {
         setTranscribing(false);
+        setLiveTranscript("");
       }
       return;
     }
@@ -844,7 +857,80 @@ export default function App() {
       source.connect(processor);
       processor.connect(gain);
       gain.connect(ctx.destination);
-      recorderRef.current = { stream, ctx, source, processor, gain, chunks };
+
+      setLiveTranscript("");
+      const recState: NonNullable<typeof recorderRef.current> = {
+        stream,
+        ctx,
+        source,
+        processor,
+        gain,
+        chunks,
+        recognition: null,
+        chunkTimer: null,
+        chunkBusy: false,
+      };
+
+      // Instant live captions via browser SpeechRecognition when available; Gradium chunk polling fallback otherwise.
+      const SpeechRec =
+        (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          const sr = new SpeechRec() as {
+            continuous: boolean;
+            interimResults: boolean;
+            lang: string;
+            onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+            onerror: (() => void) | null;
+            start: () => void;
+            stop: () => void;
+          };
+          sr.continuous = true;
+          sr.interimResults = true;
+          sr.lang = "en-US";
+          sr.onresult = (ev) => {
+            const parts: string[] = [];
+            for (let i = 0; i < ev.results.length; i++) {
+              const t = ev.results[i]?.[0]?.transcript;
+              if (t) parts.push(t.trim());
+            }
+            const joined = parts.join(" ").trim();
+            if (joined) setLiveTranscript(joined);
+          };
+          sr.onerror = () => {};
+          sr.start();
+          recState.recognition = sr;
+        } catch {
+          recState.recognition = null;
+        }
+      }
+
+      if (!recState.recognition) {
+        recState.chunkTimer = window.setInterval(async () => {
+          if (!recorderRef.current || recState.chunkBusy || recState.chunks.length < 4) return;
+          recState.chunkBusy = true;
+          try {
+            const snapshot = [...recState.chunks];
+            const wav = encodeWav16k(snapshot, recState.ctx.sampleRate);
+            const res = await fetch("/api/voice/transcribe-chunk", {
+              method: "POST",
+              headers: { "Content-Type": "audio/wav" },
+              body: wav,
+            });
+            if (res.ok) {
+              const body = await res.json().catch(() => ({}));
+              if (typeof body.text === "string" && body.text.trim()) {
+                setLiveTranscript(body.text.trim());
+              }
+            }
+          } catch { /* ignore */ } finally {
+            recState.chunkBusy = false;
+          }
+        }, 3000);
+      }
+
+      recorderRef.current = recState;
       setRecording(true);
     } catch {
       showToast("Microphone access denied");
@@ -944,25 +1030,43 @@ export default function App() {
     try {
       const text = await file.text();
       const res = await fetch("/api/transcript", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
-      if (!res.ok) { showToast("Transcript upload failed"); return; }
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast((body && body.error) || "Transcript upload failed");
+        return;
+      }
+      if (body && body.items) {
+        lastStateJson.current = JSON.stringify(body);
+        setData(body);
+      } else {
+        await fetchState();
+      }
+      fetchVisits();
       showToast("Transcript uploaded");
-      await fetchState();
-    } catch { showToast("Could not upload transcript"); }
+    } catch {
+      showToast("Could not upload transcript");
+    }
   };
 
-  const uploadPhotos = async (files: FileList) => {
+  const uploadPhotos = async (files: File[]) => {
     let n = 0;
-    for (const file of Array.from(files)) {
-      const res = await fetch("/api/photos", {
-        method: "POST",
-        headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
-        body: file,
-      });
-      if (res.ok) n++;
+    for (const file of files) {
+      try {
+        const bytes = await file.arrayBuffer();
+        const res = await fetch("/api/photos", {
+          method: "POST",
+          headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
+          body: bytes,
+        });
+        if (res.ok) n++;
+      } catch { /* ignore individual file error */ }
     }
     if (n > 0) {
       showToast(`Uploaded ${n} photo${n === 1 ? "" : "s"}`);
       await fetchState();
+      fetchVisits();
+    } else {
+      showToast("Could not upload photo (use JPEG or PNG)");
     }
   };
 
@@ -1250,31 +1354,84 @@ export default function App() {
                       </div>
                     </section>
 
-                    {/* Live Photo Strip + Sources Pill */}
-                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setSourcesOpen("photos")}
-                        className="h-14 px-3.5 rounded-xl bg-white border border-[#E4E4DF] text-xs font-bold text-[#141413] shrink-0 flex flex-col items-start justify-center"
-                      >
-                        <span>Sources</span>
-                        <span className="text-[11px] text-[#6E6D66] font-semibold">{data?.photos.length ?? 0} img · {data?.segments.length ?? 0} txt</span>
-                      </button>
-                      {(data?.photos ?? []).slice(-12).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSourcesOpen("photos")}
-                          className="shrink-0 p-0 border-0 bg-transparent"
-                        >
-                          <img
-                            src={p.url}
-                            alt={p.file}
-                            className={`w-14 h-14 rounded-xl object-cover border-2 bg-[#1C1C1A] ${p.usable ? "border-[#E4E4DF]" : "border-[#ED543C] opacity-75"}`}
-                          />
-                        </button>
-                      ))}
-                    </div>
+                    {/* Added Sources Card (Photos + Transcript & Voice Notes right inline) */}
+                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-3.5 shadow-xs space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-extrabold">Visit Sources</h3>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-[11px] font-bold tabular-nums">
+                            {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} notes
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSourcesOpen("photos")}
+                            className="h-8 px-2.5 rounded-lg bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[11px] font-bold text-[#141413]"
+                          >
+                            Photos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSourcesOpen("transcript")}
+                            className="h-8 px-2.5 rounded-lg bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[11px] font-bold text-[#141413]"
+                          >
+                            Transcript
+                          </button>
+                        </div>
+                      </div>
+
+                      {(data?.photos.length ?? 0) === 0 && (data?.segments.length ?? 0) === 0 ? (
+                        <div className="text-xs text-[#6E6D66]">
+                          No photos or notes added yet. Tap the Camera, Mic, or Attach icon below to add evidence.
+                        </div>
+                      ) : (
+                        <>
+                          {(data?.photos.length ?? 0) > 0 && (
+                            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                              {(data?.photos ?? []).slice(-12).map((p) => (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => setLightboxPhoto(p)}
+                                  className="relative shrink-0 p-0 border-0 bg-transparent active:scale-95 transition"
+                                >
+                                  <img
+                                    src={p.url}
+                                    alt={p.file}
+                                    className={`w-14 h-14 rounded-xl object-cover border-2 bg-[#1C1C1A] ${p.usable ? "border-[#E4E4DF]" : "border-[#ED543C] opacity-80"}`}
+                                  />
+                                  {!p.usable && (
+                                    <span className="absolute -bottom-1 inset-x-1 rounded bg-[#ED543C] text-white text-[9px] font-extrabold text-center">
+                                      FLAG
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {(data?.segments.length ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSourcesOpen("transcript")}
+                              className="w-full text-left p-2.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-1 hover:border-[#C9C8C0] transition"
+                            >
+                              <div className="flex items-center justify-between text-[11px] font-extrabold text-[#141413]">
+                                <span>Latest transcript / voice note</span>
+                                <span className="text-[#6E6D66] font-bold">View all ({data!.segments.length})</span>
+                              </div>
+                              <div className="text-xs text-[#5C5C57] line-clamp-2">
+                                <span className="font-bold text-[#141413]">
+                                  {data!.segments[data!.segments.length - 1].speaker}:
+                                </span>{" "}
+                                {data!.segments[data!.segments.length - 1].text}
+                              </div>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </section>
 
                     {/* Blockers */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
@@ -1717,27 +1874,40 @@ export default function App() {
 
           {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME */}
           <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe">
-            {recording && (
-              <div className="bg-[#141413] text-white px-3 py-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-extrabold tabular-nums">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#ED543C] animate-pulse" />
-                  <span>Recording {formatTime(recordSeconds)}</span>
+            {(recording || transcribing) && (
+              <div className="bg-[#141413] text-white px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold tabular-nums">
+                    <span className={`w-2.5 h-2.5 rounded-full ${recording ? "bg-[#ED543C] animate-pulse" : "bg-[#16B368] animate-pulse"}`} />
+                    <span>{recording ? `Recording ${formatTime(recordSeconds)}` : "Finalizing transcript..."}</span>
+                  </div>
+                  {recording && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={cancelVoiceNote}
+                        className="h-8 px-3 rounded-lg bg-white/15 text-white text-xs font-bold"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleVoiceNote}
+                        className="h-8 px-3.5 rounded-lg bg-[#ED543C] text-white text-xs font-extrabold"
+                      >
+                        Stop &amp; Apply
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={cancelVoiceNote}
-                    className="h-8 px-3 rounded-lg bg-white/15 text-white text-xs font-bold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleVoiceNote}
-                    className="h-8 px-3.5 rounded-lg bg-[#ED543C] text-white text-xs font-extrabold"
-                  >
-                    Stop &amp; Apply
-                  </button>
+                <div className="text-xs text-white/85 leading-snug max-h-14 overflow-y-auto">
+                  {liveTranscript ? (
+                    <span>"{liveTranscript}"</span>
+                  ) : (
+                    <span className="text-white/55">
+                      {recording ? "Listening... live words will appear here as you speak." : "Saving voice note to visit..."}
+                    </span>
+                  )}
                 </div>
               </div>
             )}
@@ -1850,11 +2020,30 @@ export default function App() {
             </div>
             <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
               <span>Import transcript (.json)</span>
-              <input type="file" accept=".json,application/json" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) uploadTranscript(e.target.files[0]); e.target.value = ""; }} />
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="absolute inset-0 opacity-0 cursor-pointer"
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  const file = input.files?.[0];
+                  if (file) void uploadTranscript(file).finally(() => { input.value = ""; });
+                }}
+              />
             </label>
             <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
               <span>Import photos (JPEG / PNG)</span>
-              <input type="file" accept="image/jpeg,image/png,image/*" multiple className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.length) uploadPhotos(e.target.files); e.target.value = ""; }} />
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/*"
+                multiple
+                className="absolute inset-0 opacity-0 cursor-pointer"
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  const files = input.files ? Array.from(input.files) : [];
+                  if (files.length) void uploadPhotos(files).finally(() => { input.value = ""; });
+                }}
+              />
             </label>
             <button type="button" onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Analyze visit now</button>
           </div>
@@ -2020,7 +2209,11 @@ export default function App() {
                     accept="image/*"
                     capture="environment"
                     className="absolute inset-0 opacity-0 cursor-pointer"
-                    onChange={(e) => { if (e.target.files?.length) void snapMultipleFiles(e.target.files); e.target.value = ""; }}
+                    onChange={(e) => {
+                      const input = e.currentTarget;
+                      const files = input.files ? Array.from(input.files) : [];
+                      if (files.length) void snapMultipleFiles(files).finally(() => { input.value = ""; });
+                    }}
                   />
                 </label>
               </div>
@@ -2052,7 +2245,11 @@ export default function App() {
                 accept="image/*"
                 multiple
                 className="absolute inset-0 opacity-0 cursor-pointer"
-                onChange={(e) => { if (e.target.files?.length) void snapMultipleFiles(e.target.files); e.target.value = ""; }}
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  const files = input.files ? Array.from(input.files) : [];
+                  if (files.length) void snapMultipleFiles(files).finally(() => { input.value = ""; });
+                }}
               />
             </label>
 

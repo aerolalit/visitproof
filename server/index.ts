@@ -635,6 +635,16 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "POST" && url.pathname === "/api/voice/transcribe-chunk") {
+        const buf = await readBody(req, MAX_UPLOAD_BYTES);
+        const rawCt = (req.headers["content-type"] ?? "audio/wav").split(";")[0].trim().toLowerCase();
+        const ct: "audio/wav" | "audio/ogg" | "audio/opus" =
+          rawCt === "audio/ogg" ? "audio/ogg" : rawCt === "audio/opus" ? "audio/opus" : "audio/wav";
+        const text = await transcribeAudioWav(buf, ct, "en");
+        sendJson(res, 200, { ok: true, text });
+        return;
+      }
+
       if (method === "POST" && url.pathname === "/api/voice/note") {
         const buf = await readBody(req, MAX_UPLOAD_BYTES);
         const rawCt = (req.headers["content-type"] ?? "audio/wav").split(";")[0].trim().toLowerCase();
