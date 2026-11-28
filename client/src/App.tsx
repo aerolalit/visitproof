@@ -99,11 +99,11 @@ function formatTime(sec: number): string {
 
 function statusMeta(status: string) {
   const map: Record<string, { label: string; cls: string }> = {
-    filled: { label: "Filled", cls: "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" },
-    missing: { label: "Missing", cls: "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]" },
-    conflict: { label: "Conflict", cls: "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" },
-    needs_human: { label: "Review", cls: "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" },
-    not_applicable: { label: "N/A", cls: "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]" },
+    filled: { label: "Filled", cls: "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]" },
+    missing: { label: "Missing", cls: "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]" },
+    conflict: { label: "Conflict", cls: "bg-[#FFF6E5] text-[#B86E00] border-[#FAD99E]" },
+    needs_human: { label: "Review", cls: "bg-[#FFF6E5] text-[#B86E00] border-[#FAD99E]" },
+    not_applicable: { label: "N/A", cls: "bg-[#F4F2EE] text-[#6B6760] border-[#E6E2DC]" },
   };
   return map[status] ?? map.missing;
 }
@@ -815,9 +815,11 @@ export default function App() {
                 {/* TAB: GATE */}
                 {activeTab === "gate" && (
                   <>
-                    {/* Compact Gate Strip: ONLY Vivid Semantic Pigment */}
-                    <section className={`rounded-2xl px-4 py-3 text-white shadow-sm transition-colors duration-300 ${
-                      blockers.length > 0 ? "bg-[#C8372D]" : "bg-[#1E7F4E]"
+                    {/* Compact Gate Strip: Reonic Sunset Coral (Blocked) -> Mint Emerald (Safe) */}
+                    <section className={`rounded-2xl px-4 py-3 text-white shadow-sm transition-all duration-300 ${
+                      blockers.length > 0
+                        ? "bg-gradient-to-br from-[#F27127] via-[#ED543C] to-[#E6496E]"
+                        : "bg-gradient-to-br from-[#16B368] to-[#118C53]"
                     }`}>
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -896,11 +898,11 @@ export default function App() {
                                 const item = maps.itemById.get(b.itemId);
                                 const isPhoto = b.kind === "photo" || item?.type === "Image";
                                 return (
-                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-[#E4E4DF] border-l-4 border-l-[#C8372D] shadow-xs space-y-2.5">
+                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-[#EBE8E3] border-l-4 border-l-[#ED543C] shadow-xs space-y-2.5">
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="text-sm font-extrabold leading-snug">{b.title}</div>
                                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
-                                        b.kind === "conflict" ? "bg-[#FEF6E7] text-[#9A5B13] border-[#F3D7A5]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
+                                        b.kind === "conflict" ? "bg-[#FFF6E5] text-[#B86E00] border-[#FAD99E]" : "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
                                       }`}>
                                         {b.kind}
                                       </span>
@@ -1273,7 +1275,7 @@ export default function App() {
                 onClick={toggleVoiceNote}
                 title="Record conversation"
                 className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition ${
-                  recording ? "bg-[#C8372D] border-[#C8372D] text-white ring-4 ring-[#C8372D]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
+                  recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
                 }`}
               >
                 {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
@@ -1300,9 +1302,9 @@ export default function App() {
 
             <nav className="lg:hidden grid grid-cols-4 gap-1 px-2 py-1.5 border-t border-[#EFEFEA]">
               {([
-                ["gate", "Gate", Shield, blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-[#C8372D] text-white" : "bg-[#1E7F4E] text-white"],
+                ["gate", "Gate", Shield, blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-[#ED543C] text-white" : "bg-[#16B368] text-white"],
                 ["checklist", "Checklist", CheckCircle2, `${metrics.ready}/${metrics.total}`, "bg-[#EFEFEA] text-[#141413]"],
-                ["flags", "Flags", Flag, String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-[#C8372D] text-white" : "bg-[#EFEFEA] text-[#141413]"],
+                ["flags", "Flags", Flag, String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-[#ED543C] text-white" : "bg-[#EFEFEA] text-[#141413]"],
                 ["proof", "Proof", BarChart3, String(proofVisits.length), "bg-[#EFEFEA] text-[#141413]"],
               ] as const).map(([id, label, Icon, badge, badgeCls]) => (
                 <button
