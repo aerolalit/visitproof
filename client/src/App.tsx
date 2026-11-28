@@ -220,7 +220,7 @@ export default function App() {
   const [askBusy, setAskBusy] = useState(false);
   const [askPendingQuestion, setAskPendingQuestion] = useState<string | null>(null);
   const [askInput, setAskInput] = useState("");
-  const [askHistory, setAskHistory] = useState<{ id: string; question: string; answer: string; audioBase64?: string | null }[]>([]);
+  const [askHistory, setAskHistory] = useState<{ id: string; question: string; answer: string; updatedCount?: number; audioBase64?: string | null }[]>([]);
   const [callMode, setCallMode] = useState(false);
   const [callState, setCallState] = useState<"connecting" | "listening" | "thinking" | "speaking">("connecting");
   const [callLiveText, setCallLiveText] = useState("");
@@ -718,8 +718,17 @@ export default function App() {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         question: String(body.question || optimisticQuestion || ""),
         answer: String(body.answer || ""),
+        updatedCount: typeof body.updatedCount === "number" ? body.updatedCount : 0,
         audioBase64: typeof body.audioBase64 === "string" ? body.audioBase64 : null,
       };
+      if (body.state) {
+        lastStateJson.current = JSON.stringify(body.state);
+        setData(body.state);
+        fetchVisits();
+      }
+      if (turn.updatedCount > 0) {
+        showToast(`Updated ${turn.updatedCount} checklist item${turn.updatedCount === 1 ? "" : "s"}`, "ok");
+      }
       setAskHistory((prev) => [...prev, turn]);
       if (turn.audioBase64) {
         void playBase64Wav(turn.audioBase64);
@@ -851,7 +860,17 @@ export default function App() {
       setCallLiveText("");
 
       ws.onmessage = (ev) => {
-        let msg: { type?: string; text?: string; question?: string; answer?: string; audio?: string; sampleRate?: number; message?: string };
+        let msg: {
+          type?: string;
+          text?: string;
+          question?: string;
+          answer?: string;
+          updatedCount?: number;
+          state?: PublicState;
+          audio?: string;
+          sampleRate?: number;
+          message?: string;
+        };
         try {
           msg = JSON.parse(String(ev.data)) as typeof msg;
         } catch {
@@ -869,12 +888,22 @@ export default function App() {
         } else if (msg.type === "answer" && msg.answer) {
           setCallState("speaking");
           setCallLiveText(msg.answer);
+          const updatedCount = typeof msg.updatedCount === "number" ? msg.updatedCount : 0;
+          if (msg.state) {
+            lastStateJson.current = JSON.stringify(msg.state);
+            setData(msg.state);
+            fetchVisits();
+          }
+          if (updatedCount > 0) {
+            showToast(`Updated ${updatedCount} checklist item${updatedCount === 1 ? "" : "s"}`, "ok");
+          }
           setAskHistory((prev) => [
             ...prev,
             {
               id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               question: msg.question || "Voice question",
               answer: msg.answer!,
+              updatedCount,
               audioBase64: null,
             },
           ]);
@@ -2905,7 +2934,7 @@ export default function App() {
                   <p className="text-sm font-bold text-[#141413] min-h-[44px] leading-relaxed">
                     {callLiveText ||
                       (callState === "listening"
-                        ? "Ask anything naturally. Pause for a second when done."
+                        ? "Ask a question or say an update (e.g. 'Set meter cabinet replacement to Yes')."
                         : "")}
                   </p>
                 </div>
@@ -2976,6 +3005,11 @@ export default function App() {
                             {turn.question}
                           </div>
                           <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
+                            {Boolean(turn.updatedCount && turn.updatedCount > 0) && (
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-[#E9F9F0] text-[#118C53] border border-[#B6EBD0] text-[10px] font-extrabold">
+                                Updated {turn.updatedCount} checklist item{turn.updatedCount === 1 ? "" : "s"}
+                              </span>
+                            )}
                             <p className="leading-relaxed">{turn.answer}</p>
                             {turn.audioBase64 && (
                               <button

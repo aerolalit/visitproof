@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { answerVisitQuestion, buildBlockerSpeechText, diarizeAudioToTurns, parseGradiumAsrNdjson } from "./gradium.ts";
+import { answerVisitQuestion, applyVoiceUpdates, buildBlockerSpeechText, diarizeAudioToTurns, parseGradiumAsrNdjson } from "./gradium.ts";
+import { VisitState } from "./state.ts";
+import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("gradium", () => {
   it("builds concise spoken summary for zero or multiple blockers", () => {
@@ -45,16 +50,35 @@ describe("gradium", () => {
     const prev = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     try {
-      const answer = await answerVisitQuestion("Can I leave?", {
+      const res = await answerVisitQuestion("Can I leave?", {
         clientName: "Test House",
         blockers: [],
         flags: [],
         items: [],
         results: [],
       });
-      assert.match(answer, /Safe to leave/);
+      assert.match(res.answer, /Safe to leave/);
+      assert.deepEqual(res.updates, []);
     } finally {
       if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
+    }
+  });
+
+  it("applies validated voice updates and ignores unknown ids", async () => {
+    const td = await mkdtemp(join(tmpdir(), "vp-voice-upd-"));
+    try {
+      const st = new VisitState(resolve("samples/sample-checklist.json"), join(td, "v.json"));
+      await st.init();
+      const count = await applyVoiceUpdates(st, [
+        { itemId: "sample-cabinet-replace", partIds: ["cab-yes"] },
+        { itemId: "sample-roof-pitch", text: "38°" },
+        { itemId: "nonexistent-id", text: "ignored" },
+      ]);
+      assert.equal(count, 2);
+      assert.deepEqual(st.results.find((r) => r.itemId === "sample-cabinet-replace")?.partIds, ["cab-yes"]);
+      assert.equal(st.results.find((r) => r.itemId === "sample-roof-pitch")?.text, "38°");
+    } finally {
+      await rm(td, { recursive: true, force: true });
     }
   });
 

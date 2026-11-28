@@ -10,6 +10,7 @@ import type { Candidate, Flag, PhotoAnalysis, Transcript } from "../shared/types
 import { generateJson } from "./gemini.ts";
 import {
   answerVisitQuestion,
+  applyVoiceUpdates,
   diarizeAudioToTurns,
   summarizeBlockersForSpeech,
   synthesizeSpeechWav,
@@ -660,13 +661,21 @@ export function createServer(options: ServerOptions = {}): http.Server {
           throw new HttpError(400, "No question detected. Please speak or type your question.");
         }
 
-        const answer = await answerVisitQuestion(question, {
+        const { answer, updates } = await answerVisitQuestion(question, {
           clientName: manager.getActiveMeta().clientName,
           blockers: state.blockers,
           flags: state.flags,
           items: state.items,
           results: state.results,
         });
+
+        let updatedCount = 0;
+        if (updates.length > 0) {
+          updatedCount = await applyVoiceUpdates(state, updates);
+          if (updatedCount > 0) {
+            await state.appendVoiceTurns([{ speaker: "Consultant", text: question }]);
+          }
+        }
 
         let audioBase64: string | null = null;
         try {
@@ -676,7 +685,14 @@ export function createServer(options: ServerOptions = {}): http.Server {
           // Return text answer even if TTS is unavailable.
         }
 
-        sendJson(res, 200, { ok: true, question, answer, audioBase64 });
+        sendJson(res, 200, {
+          ok: true,
+          question,
+          answer,
+          updatedCount,
+          ...(updatedCount > 0 ? { state: withActiveMeta(state) } : {}),
+          audioBase64,
+        });
         return;
       }
 

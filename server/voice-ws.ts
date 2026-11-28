@@ -1,7 +1,7 @@
 import type http from "node:http";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { answerVisitQuestion } from "./gradium.ts";
+import { answerVisitQuestion, applyVoiceUpdates } from "./gradium.ts";
 import { parseCookies, safeEqual } from "./security.ts";
 import { analyzeTranscript } from "./transcript.ts";
 import type { VisitManager } from "./visits.ts";
@@ -271,7 +271,7 @@ export function attachVoiceWebSocket(
 
       try {
         const state = manager.getActiveState();
-        const answer = await answerVisitQuestion(question, {
+        const { answer, updates } = await answerVisitQuestion(question, {
           clientName: manager.getActiveMeta().clientName,
           blockers: state.blockers,
           flags: state.flags,
@@ -279,8 +279,24 @@ export function attachVoiceWebSocket(
           results: state.results,
         });
 
+        let updatedCount = 0;
+        if (updates.length > 0) {
+          updatedCount = await applyVoiceUpdates(state, updates);
+          if (updatedCount > 0) {
+            await state.appendVoiceTurns([{ speaker: "Consultant", text: question }]);
+          }
+        }
+
         if (closed) return;
-        sendJson(clientWs, { type: "answer", question, answer });
+        sendJson(clientWs, {
+          type: "answer",
+          question,
+          answer,
+          updatedCount,
+          ...(updatedCount > 0
+            ? { state: { ...state.toPublicState(), activeVisit: manager.getActiveMeta() } }
+            : {}),
+        });
         ttsCancel = { cancelled: false };
         activeTts = streamTtsToClient(
           clientWs,

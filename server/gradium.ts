@@ -2,6 +2,7 @@ import type { Flag, FlatItem, ItemResult } from "../shared/types.ts";
 import type { Blocker } from "./gate.ts";
 import { generateJson } from "./gemini.ts";
 import { HttpError, maskPii } from "./security.ts";
+import type { VisitState } from "./state.ts";
 
 const SPEECH_SUMMARY_SCHEMA: Record<string, unknown> = {
   type: "OBJECT",
@@ -13,10 +14,35 @@ const SPEECH_SUMMARY_SCHEMA: Record<string, unknown> = {
 
 const VOICE_ANSWER_SCHEMA: Record<string, unknown> = {
   type: "OBJECT",
-  required: ["answer"],
+  required: ["answer", "updates"],
   properties: {
     answer: { type: "STRING" },
+    updates: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        required: ["itemId"],
+        properties: {
+          itemId: { type: "STRING" },
+          partIds: { type: "ARRAY", items: { type: "STRING" } },
+          text: { type: "STRING" },
+          notApplicableReason: { type: "STRING" },
+        },
+      },
+    },
   },
+};
+
+export type VoiceVisitUpdate = {
+  itemId: string;
+  partIds?: string[];
+  text?: string;
+  notApplicableReason?: string;
+};
+
+export type VoiceQaResult = {
+  answer: string;
+  updates: VoiceVisitUpdate[];
 };
 
 const DIARIZE_SCHEMA: Record<string, unknown> = {
@@ -149,14 +175,14 @@ export type VisitQaContext = {
 export async function answerVisitQuestion(
   question: string,
   ctx: VisitQaContext
-): Promise<string> {
+): Promise<VoiceQaResult> {
   const cleanQ = question.trim();
   if (!cleanQ) {
     throw new HttpError(400, "Question is required");
   }
 
   if (!process.env.GEMINI_API_KEY) {
-    return buildBlockerSpeechText(ctx.blockers);
+    return { answer: buildBlockerSpeechText(ctx.blockers), updates: [] };
   }
 
   const itemById = new Map(ctx.items.map((it) => [it.id, it]));
@@ -184,11 +210,22 @@ export async function answerVisitQuestion(
     })
     .filter(Boolean);
 
+  const editableSchema = ctx.items
+    .filter((it) => it.type === "Radio" || it.type === "Checkbox" || it.type === "Freetext" || it.type === "Image")
+    .slice(0, 45)
+    .map((it) => ({
+      itemId: it.id,
+      type: it.type,
+      title: it.title,
+      parts: it.parts.map((p) => ({ id: p.id, text: p.text })),
+    }));
+
   const prompt = [
     "You are VisitProof, a calm and concise voice copilot for a solar and heat pump consultant on a customer site visit.",
     `Client: ${ctx.clientName || "Site visit"}`,
     `Open blockers (${ctx.blockers.length}): ${JSON.stringify(
       ctx.blockers.slice(0, 15).map((b) => ({
+        itemId: b.itemId,
         owner: b.owner,
         kind: b.kind,
         title: b.title,
@@ -199,25 +236,84 @@ export async function answerVisitQuestion(
       ctx.flags.slice(0, 10).map((f) => ({ level: f.level, text: f.text }))
     )}`,
     `Checked checklist items: ${JSON.stringify(summarizedItems)}`,
-    `Consultant question: ${cleanQ}`,
+    `Editable checklist schema (for applying updates): ${JSON.stringify(editableSchema)}`,
+    `Consultant message: ${cleanQ}`,
     "Rules:",
-    "- Answer directly in 1 to 3 short, natural spoken sentences (maximum 65 words).",
-    "- Use ONLY the visit facts above. If something is missing or not checked yet, say so plainly.",
-    "- Plain spoken English only. No markdown, no bullet points, no colons, no field IDs.",
+    "- You can BOTH answer questions AND update checklist items when the consultant reports a new fact, measurement, confirmation, or asks to change/mark N/A an item.",
+    "- If the consultant is only asking a question, return updates: [].",
+    "- If the consultant provides a value or asks to update/mark N/A an item, include exact matching entries in updates:",
+    "  - For Radio: set itemId and partIds with 1 exact part id from Editable checklist schema.",
+    "  - For Checkbox: set itemId and partIds with 1 or more exact part ids.",
+    "  - For Freetext: set itemId and text.",
+    "  - To mark ANY item (including Image) not applicable: set itemId and a short notApplicableReason.",
+    "  - Never invent itemIds or partIds. Only update items the consultant clearly asked to update or confirmed.",
+    "- answer: 1 to 3 short, natural spoken sentences (maximum 65 words). If you updated anything, confirm clearly what was updated. Plain spoken English only, no markdown, no bullet points, no colons, no field IDs.",
   ].join("\n");
 
-  const res = await generateJson<{ answer: string }>({
+  const res = await generateJson<{ answer: string; updates?: VoiceVisitUpdate[] }>({
     thinking: "low",
     timeoutMs: 15_000,
     parts: [{ text: prompt }],
     schema: VOICE_ANSWER_SCHEMA,
   });
 
-  const answer = res.data?.answer?.replace(/\s+/g, " ").trim();
-  if (!answer) {
-    return buildBlockerSpeechText(ctx.blockers);
+  const rawAnswer = res.data?.answer?.replace(/\s+/g, " ").trim();
+  const answer = !rawAnswer
+    ? buildBlockerSpeechText(ctx.blockers)
+    : rawAnswer.length > MAX_TTS_CHARS
+      ? `${rawAnswer.slice(0, MAX_TTS_CHARS - 3)}...`
+      : rawAnswer;
+
+  const updates = Array.isArray(res.data?.updates) ? res.data.updates : [];
+  return { answer, updates };
+}
+
+export async function applyVoiceUpdates(
+  state: VisitState,
+  updates: VoiceVisitUpdate[]
+): Promise<number> {
+  if (!Array.isArray(updates) || updates.length === 0) return 0;
+  let applied = 0;
+  const itemById = new Map(state.items.map((i) => [i.id, i]));
+
+  for (const upd of updates) {
+    if (!upd || typeof upd.itemId !== "string") continue;
+    const item = itemById.get(upd.itemId);
+    if (!item) continue;
+
+    if (typeof upd.notApplicableReason === "string" && upd.notApplicableReason.trim()) {
+      await state.setOverride({
+        itemId: item.id,
+        notApplicableReason: upd.notApplicableReason.trim().slice(0, 240),
+      });
+      applied++;
+      continue;
+    }
+
+    if (item.type === "Radio" || item.type === "Checkbox") {
+      if (!Array.isArray(upd.partIds) || upd.partIds.length === 0) continue;
+      const validIds = new Set(item.parts.map((p) => p.id));
+      const selected = upd.partIds.filter((id): id is string => typeof id === "string" && validIds.has(id));
+      if (selected.length === 0) continue;
+      await state.setOverride({
+        itemId: item.id,
+        partIds: item.type === "Radio" ? selected.slice(0, 1) : selected,
+      });
+      applied++;
+      continue;
+    }
+
+    if (item.type === "Freetext") {
+      if (typeof upd.text !== "string" || !upd.text.trim()) continue;
+      await state.setOverride({
+        itemId: item.id,
+        text: upd.text.trim().slice(0, 400),
+      });
+      applied++;
+    }
   }
-  return answer.length > MAX_TTS_CHARS ? `${answer.slice(0, MAX_TTS_CHARS - 3)}...` : answer;
+
+  return applied;
 }
 
 export async function diarizeAudioToTurns(
