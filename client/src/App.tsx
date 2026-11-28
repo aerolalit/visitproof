@@ -813,6 +813,8 @@ export default function App() {
     const sess = callSessionRef.current;
     callSessionRef.current = null;
     if (sess) {
+      pcmPlayerRef.current?.stop();
+      pcmPlayerRef.current?.playTone("disconnect");
       try {
         sess.processor.disconnect();
         sess.source.disconnect();
@@ -823,8 +825,9 @@ export default function App() {
           sess.ws.close();
         }
       } catch { /* ignore */ }
+    } else {
+      pcmPlayerRef.current?.stop();
     }
-    pcmPlayerRef.current?.stop();
     setCallMode(false);
     setCallLiveText("");
     setCallState("connecting");
@@ -858,6 +861,7 @@ export default function App() {
       setCallMode(true);
       setCallState("connecting");
       setCallLiveText("");
+      let connectTonePlayed = false;
 
       ws.onmessage = (ev) => {
         let msg: {
@@ -877,6 +881,10 @@ export default function App() {
           return;
         }
         if (msg.type === "ready" || msg.type === "interrupted") {
+          if (msg.type === "ready" && !connectTonePlayed) {
+            connectTonePlayed = true;
+            pcmPlayerRef.current?.playTone("connect");
+          }
           setCallState("listening");
           setCallLiveText("");
         } else if (msg.type === "transcript" && typeof msg.text === "string") {

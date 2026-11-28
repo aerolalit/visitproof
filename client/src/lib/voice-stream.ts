@@ -46,6 +46,27 @@ export class PcmStreamPlayer {
     this.ensureContext();
   }
 
+  playTone(kind: "connect" | "disconnect"): void {
+    try {
+      const ctx = this.ensureContext();
+      const now = ctx.currentTime;
+      const notes = kind === "connect" ? [523.25, 783.99] : [587.33, 392.0];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.09);
+        gain.gain.linearRampToValueAtTime(0.11, now + idx * 0.09 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.09 + 0.14);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.09);
+        osc.stop(now + idx * 0.09 + 0.15);
+      });
+    } catch { /* ignore */ }
+  }
+
   enqueueBase64Pcm(base64: string, sampleRate = 24000): void {
     const ctx = this.ensureContext();
     const bin = atob(base64);
