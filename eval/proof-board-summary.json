@@ -31,7 +31,7 @@
         }
       ],
       "honestFailures": [
-        "Tile type: got [other], expected [frankfurt pan tile]"
+        "Roof tile type: predicted 'Other' instead of 'Frankfurt pan tile'"
       ]
     },
     {
@@ -63,8 +63,8 @@
         }
       ],
       "honestFailures": [
-        "Tile type: got [beaver tail], expected [frankfurt pan tile]",
-        "Photo-vs-speech meter cabinet conflict caught: Did not mark conflict"
+        "Roof tile type: predicted 'Beaver tail' instead of 'Frankfurt pan tile'",
+        "Meter cabinet conflict between photo and speech was not flagged"
       ]
     },
     {
@@ -131,7 +131,7 @@
         }
       ],
       "honestFailures": [
-        "Tile type: got [other], expected [frankfurt pan tile]"
+        "Roof tile type: predicted 'Other' instead of 'Frankfurt pan tile'"
       ]
     }
   ]
