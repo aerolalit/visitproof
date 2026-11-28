@@ -50,6 +50,7 @@ const STATIC_FILES: Record<string, { file: string; contentType: string }> = {
 };
 
 const PUBLIC_WHEN_ADMIN_PATHS = new Set([
+  "/healthz",
   "/capture.html",
   "/capture.js",
   "/styles.css",
@@ -163,7 +164,11 @@ function validateTranscript(raw: unknown): Transcript {
 }
 
 export function createServer(options: ServerOptions = {}): http.Server {
-  const checklistPath = options.checklistPath ?? process.env.CHECKLIST ?? "";
+  const defaultChecklist = resolve("samples/sample-checklist.json");
+  const checklistPath =
+    options.checklistPath ??
+    process.env.CHECKLIST ??
+    (existsSync(defaultChecklist) ? defaultChecklist : "");
   const transcriptPath = options.transcriptPath ?? process.env.TRANSCRIPT;
   const photosDir = options.photosDir ?? process.env.PHOTOS_DIR;
   const photoListPath = options.photoListPath ?? process.env.PHOTO_LIST;
@@ -437,6 +442,11 @@ export function createServer(options: ServerOptions = {}): http.Server {
       await ready;
 
       if (!checkAdminAuth(req, res, url)) {
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/healthz") {
+        sendJson(res, 200, { ok: true });
         return;
       }
 
@@ -721,7 +731,7 @@ const isMain =
 if (isMain) {
   const port = Number(process.env.PORT ?? 8787);
   const server = createServer();
-  server.listen(port, () => {
-    console.log(`VisitProof server listening on http://localhost:${port}`);
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`VisitProof server listening on http://0.0.0.0:${port}`);
   });
 }
