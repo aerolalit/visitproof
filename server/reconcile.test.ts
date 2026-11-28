@@ -177,4 +177,65 @@ describe("reconcile", () => {
     assert.equal(results[1].note, "hidden by checklist condition");
     assert.equal(results[1].text, "");
   });
+
+  it("propagates postponed block scope with quote to missing Image items in that block", () => {
+    const items: FlatItem[] = [
+      makeItem({
+        id: "pv-size",
+        type: "Radio",
+        title: "Desired system size",
+        blockName: "PV",
+        parts: [{ id: "p1", text: "5-7 kWp" }],
+      }),
+      makeItem({
+        id: "pv-when",
+        type: "Radio",
+        title: "When should PV be carried out?",
+        blockName: "PV",
+        parts: [{ id: "p2", text: "ASAP" }],
+      }),
+      makeItem({
+        id: "pv-roof-photo",
+        type: "Image",
+        title: "Roof photos",
+        blockName: "PV",
+        parts: [{ id: "img1", text: "Roof surfaces to cover" }],
+      }),
+      makeItem({
+        id: "hp-photo",
+        type: "Image",
+        title: "Heating photos",
+        blockName: "Heat pump",
+        parts: [{ id: "img2", text: "Nameplate" }],
+      }),
+    ];
+
+    const candidates: Candidate[] = [
+      {
+        itemId: "pv-size",
+        source: "transcript",
+        partIds: [],
+        text: "",
+        notApplicable: true,
+        confidence: 0.95,
+        note: "Customer postponed PV",
+        evidence: [{ kind: "quote", segmentIndex: 12, timeSeconds: 311, quote: "The PV, I want to wait and see." }],
+      },
+      {
+        itemId: "pv-when",
+        source: "transcript",
+        partIds: [],
+        text: "",
+        notApplicable: true,
+        confidence: 0.9,
+        note: "Customer postponed PV",
+        evidence: [{ kind: "quote", segmentIndex: 12, timeSeconds: 311, quote: "The PV, I want to wait and see." }],
+      },
+    ];
+
+    const results = reconcile(items, candidates, []);
+    assert.equal(results[2].status, "not_applicable");
+    assert.equal(results[2].evidence[0]?.kind, "quote");
+    assert.equal(results[3].status, "missing");
+  });
 });

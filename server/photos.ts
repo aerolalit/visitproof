@@ -7,7 +7,7 @@ type RawPhotoResponse = {
   usable: boolean;
   issues: string[];
   description: string;
-  slots: { slot: string; confidence: number }[];
+  slots: { slot: string; confidence: number; box: number[] }[];
   answers: {
     item: string;
     options: string[];
@@ -33,10 +33,11 @@ const PHOTO_SCHEMA: Record<string, unknown> = {
       type: "ARRAY",
       items: {
         type: "OBJECT",
-        required: ["slot", "confidence"],
+        required: ["slot", "confidence", "box"],
         properties: {
           slot: { type: "STRING" },
           confidence: { type: "NUMBER" },
+          box: { type: "ARRAY", items: { type: "INTEGER" } },
         },
       },
     },
@@ -200,10 +201,12 @@ export async function analyzePhotos(
             for (const s of data.slots ?? []) {
               const mapped = slotMap.get(s.slot);
               if (!mapped) continue;
+              const box = toBox(s.box);
               slots.push({
                 itemId: mapped.itemId,
                 partId: mapped.partId,
                 confidence: Math.max(0, Math.min(1, Number(s.confidence) || 0)),
+                ...(box ? { box } : {}),
               });
             }
 

@@ -224,23 +224,27 @@ function buildQuoteNode(ev, segments) {
 }
 
 function buildPhotoEvidenceNode(photoUrl, caption, box) {
-  const wrap = el("div", { className: "photo-box-wrap" });
-  wrap.append(el("img", { src: photoUrl, alt: caption || "Visit photo", loading: "lazy" }));
+  const frame = el("div", { className: "photo-frame" });
+  frame.append(el("img", { src: photoUrl, alt: caption || "Visit photo", loading: "lazy" }));
   if (Array.isArray(box) && box.length === 4) {
     const [ymin, xmin, ymax, xmax] = box.map((v) => Math.max(0, Math.min(1000, Number(v) || 0)));
-    const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", "0 0 1000 1000");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("class", "photo-overlay");
-    const rect = document.createElementNS(svgNS, "rect");
-    rect.setAttribute("x", String(xmin));
-    rect.setAttribute("y", String(ymin));
-    rect.setAttribute("width", String(Math.max(0, xmax - xmin)));
-    rect.setAttribute("height", String(Math.max(0, ymax - ymin)));
-    svg.append(rect);
-    wrap.append(svg);
+    if (xmax > xmin && ymax > ymin) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("viewBox", "0 0 1000 1000");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("class", "photo-overlay");
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", String(xmin));
+      rect.setAttribute("y", String(ymin));
+      rect.setAttribute("width", String(xmax - xmin));
+      rect.setAttribute("height", String(ymax - ymin));
+      rect.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.append(rect);
+      frame.append(svg);
+    }
   }
+  const wrap = el("div", { className: "photo-box-wrap" }, frame);
   const card = el("div", { className: "photo-evidence-card" }, wrap);
   if (caption) card.append(el("div", { className: "photo-caption", text: caption }));
   return card;

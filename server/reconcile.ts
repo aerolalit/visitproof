@@ -44,6 +44,7 @@ function reconcileImage(item: FlatItem, photos: PhotoAnalysis[]): ItemResult {
         kind: "photo",
         file: photo.file,
         note: photo.description || partLabel(item, slot.partId),
+        ...(slot.box ? { box: slot.box } : {}),
       });
     }
   }
@@ -268,17 +269,54 @@ export function reconcile(
 
   const visible = visibleItemIds(items, resultMap);
 
+  // Propagate postponed/excluded block scope (with quote evidence) to missing Image items in that block.
+  const blockNaByBlock = new Map<string, { count: number; best: ItemResult }>();
+  for (const item of items) {
+    const res = resultMap.get(item.id);
+    if (!res || res.status !== "not_applicable") continue;
+    if (!res.evidence.some((e) => e.kind === "quote")) continue;
+    const prev = blockNaByBlock.get(item.blockName);
+    if (!prev) {
+      blockNaByBlock.set(item.blockName, { count: 1, best: res });
+    } else {
+      prev.count += 1;
+      if (res.confidence > prev.best.confidence) prev.best = res;
+    }
+  }
+
+  const itemById = new Map<string, FlatItem>(items.map((i) => [i.id, i]));
+
   return results.map((res) => {
-    if (visible.has(res.itemId)) return res;
-    return {
-      itemId: res.itemId,
-      status: "not_applicable",
-      partIds: [],
-      text: "",
-      images: [],
-      confidence: 1,
-      note: "hidden by checklist condition",
-      evidence: [],
-    };
+    if (!visible.has(res.itemId)) {
+      return {
+        itemId: res.itemId,
+        status: "not_applicable",
+        partIds: [],
+        text: "",
+        images: [],
+        confidence: 1,
+        note: "hidden by checklist condition",
+        evidence: [],
+      };
+    }
+
+    const item = itemById.get(res.itemId);
+    if (item && item.type === "Image" && res.status === "missing" && res.images.length === 0) {
+      const blockNa = blockNaByBlock.get(item.blockName);
+      if (blockNa && blockNa.count >= 2) {
+        return {
+          itemId: res.itemId,
+          status: "not_applicable",
+          partIds: [],
+          text: "",
+          images: [],
+          confidence: blockNa.best.confidence,
+          note: blockNa.best.note || `Scope "${item.blockName}" postponed or excluded`,
+          evidence: [...blockNa.best.evidence],
+        };
+      }
+    }
+
+    return res;
   });
 }

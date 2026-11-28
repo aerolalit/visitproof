@@ -575,19 +575,27 @@ body {
 }
 
 .photo-box-wrap {
-  position: relative;
-  display: block;
+  display: flex;
+  justify-content: center;
+  align-items: center;
   width: 100%;
   background: #0f172a;
   line-height: 0;
 }
 
-.photo-box-wrap img {
-  width: 100%;
-  height: auto;
+.photo-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.photo-frame img {
   display: block;
+  max-width: 100%;
   max-height: 360px;
-  object-fit: contain;
+  width: auto;
+  height: auto;
 }
 
 .photo-overlay {
@@ -599,9 +607,9 @@ body {
 }
 
 .photo-overlay rect {
-  fill: rgba(239, 68, 68, 0.14);
+  fill: rgba(239, 68, 68, 0.16);
   stroke: #ef4444;
-  stroke-width: 8;
+  stroke-width: 3;
 }
 
 .photo-caption {

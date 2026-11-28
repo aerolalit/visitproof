@@ -63,7 +63,7 @@ export type PhotoAnalysis = {
   usable: boolean;
   issues: string[];
   description: string;
-  slots: { itemId: string; partId: string; confidence: number }[];
+  slots: { itemId: string; partId: string; confidence: number; box?: [number, number, number, number] }[];
   candidates: Candidate[];
   flags: Flag[];
 };
