@@ -1,0 +1,1438 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Camera,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Home,
+  Mic,
+  Paperclip,
+  Play,
+  Plus,
+  Shield,
+  ShieldCheck,
+  Square,
+  Volume2,
+  X,
+} from "lucide-react";
+import { downscaleToJpeg, encodeWav16k } from "./lib/media.ts";
+
+type Evidence =
+  | { kind: "quote"; segmentIndex: number; timeSeconds: number; quote: string }
+  | { kind: "photo"; file: string; note: string; box?: [number, number, number, number] };
+
+type Part = { id: string; text: string; description?: string };
+type FlatItem = {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  required: boolean;
+  parts: Part[];
+  blockIndex: number;
+  blockName: string;
+  segmentName: string;
+};
+type ItemResult = {
+  itemId: string;
+  status: "filled" | "missing" | "conflict" | "needs_human" | "not_applicable";
+  partIds: string[];
+  text: string;
+  images: { partId: string; file: string }[];
+  confidence: number;
+  note: string;
+  evidence: Evidence[];
+};
+type Blocker = {
+  itemId: string;
+  partId: string | null;
+  owner: string;
+  title: string;
+  reason: string;
+  kind: "photo" | "answer" | "conflict";
+};
+type FlagItem = { level: "high" | "medium" | "low"; text: string; itemIds: string[]; evidence: Evidence[] };
+type PublicPhoto = { id: string; file: string; url: string; usable: boolean; issues: string[] };
+type Segment = { timeSeconds: number; speaker: string; text: string };
+type VisitMeta = { id: string; clientName: string; subtitle: string; createdAt: string };
+type VisitListItem = VisitMeta & {
+  blockersCount: number;
+  readyCount: number;
+  totalCount: number;
+  photoCount: number;
+  segmentCount: number;
+  active: boolean;
+};
+type PublicState = {
+  meetingName: string;
+  activeVisit?: VisitMeta;
+  items: FlatItem[];
+  results: ItemResult[];
+  flags: FlagItem[];
+  blockers: Blocker[];
+  photos: PublicPhoto[];
+  segments: Segment[];
+  running: boolean;
+  progress: { photosDone: number; photosTotal: number; transcriptDone: boolean };
+};
+type ProofVisit = {
+  id: string;
+  name: string;
+  pipelineSeconds: number;
+  baselineSeconds: number;
+  pipelineChoiceScore: string;
+  baselineChoiceScore: string;
+  pipelineTrapScore: string;
+  baselineTrapScore: string;
+  pipelineBlockers: number;
+  checks: { name: string; passed: boolean; detail: string }[];
+  honestFailures: string[];
+};
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function statusMeta(status: string) {
+  const map: Record<string, { label: string; cls: string }> = {
+    filled: { label: "Filled", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    missing: { label: "Missing", cls: "bg-red-50 text-red-600 border-red-200" },
+    conflict: { label: "Conflict", cls: "bg-amber-50 text-amber-800 border-amber-300" },
+    needs_human: { label: "Review", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+    not_applicable: { label: "N/A", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+  };
+  return map[status] ?? map.missing;
+}
+
+function summarizeValue(item: FlatItem, res?: ItemResult): string {
+  if (!res) return "Not checked yet";
+  if (res.status === "not_applicable") return res.note || "Not applicable";
+  if (item.type === "Image") {
+    const count = res.images.length;
+    const total = item.parts.length;
+    if (count === 0) return "No photos attached";
+    return total > 0 ? `${count} of ${total} photo slot(s) filled` : `${count} photo(s) attached`;
+  }
+  if (res.partIds.length > 0) {
+    const partMap = new Map(item.parts.map((p) => [p.id, p.text]));
+    return res.partIds.map((id) => partMap.get(id) ?? id).join(", ");
+  }
+  return res.text || res.note || "No value yet";
+}
+
+function PhotoEvidenceCard({ url, caption, box }: { url: string; caption?: string; box?: [number, number, number, number] }) {
+  const validBox = box && box.length === 4 && box[3] > box[1] && box[2] > box[0];
+  return (
+    <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 mb-2.5">
+      <div className="bg-slate-900 flex items-center justify-center w-full">
+        <div className="relative inline-block max-w-full leading-none">
+          <img src={url} alt={caption || "Visit photo"} loading="lazy" className="block max-w-full max-h-80 w-auto h-auto" />
+          {validBox && (
+            <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+              <rect
+                x={box[1]}
+                y={box[0]}
+                width={box[3] - box[1]}
+                height={box[2] - box[0]}
+                vectorEffect="non-scaling-stroke"
+                className="fill-red-500/15 stroke-red-500"
+                strokeWidth={3}
+              />
+            </svg>
+          )}
+        </div>
+      </div>
+      {caption && <div className="px-3 py-2 text-xs text-slate-600">{caption}</div>}
+    </div>
+  );
+}
+
+export default function App() {
+  const [screen, setScreen] = useState<"visits" | "visit">("visits");
+  const [activeTab, setActiveTab] = useState<"gate" | "checklist" | "flags" | "proof">("gate");
+  const [visits, setVisits] = useState<VisitListItem[]>([]);
+  const [visitsFilter, setVisitsFilter] = useState<"ALL" | "BLOCKED" | "SAFE">("ALL");
+  const [data, setData] = useState<PublicState | null>(null);
+  const [proofVisits, setProofVisits] = useState<ProofVisit[]>([]);
+
+  const [ownerFilter, setOwnerFilter] = useState("ALL");
+  const [checklistFilter, setChecklistFilter] = useState<"ALL" | "ACTION" | "FILLED" | "NA">("ALL");
+  const [openBlocks, setOpenBlocks] = useState<Record<string, boolean>>({});
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const [hasCustomUpload, setHasCustomUpload] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState("0.0");
+  const [progress, setProgress] = useState({ photosDone: 0, photosTotal: 0, transcriptDone: false });
+  const [recording, setRecording] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Modals
+  const [newVisitOpen, setNewVisitOpen] = useState(false);
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientSub, setNewClientSub] = useState("");
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [naModal, setNaModal] = useState<{ itemId: string; title: string } | null>(null);
+  const [naReason, setNaReason] = useState("");
+  const [qrModal, setQrModal] = useState<{ title: string; url?: string; qr?: string; token?: string; status?: string; loading?: boolean } | null>(null);
+
+  // Detail form state
+  const [editPartIds, setEditPartIds] = useState<string[]>([]);
+  const [editText, setEditText] = useState("");
+
+  const lastStateJson = useRef("");
+  const lastVisitsJson = useRef("");
+  const toastTimer = useRef<number | null>(null);
+  const recorderRef = useRef<{
+    stream: MediaStream;
+    ctx: AudioContext;
+    source: MediaStreamAudioSourceNode;
+    processor: ScriptProcessorNode;
+    chunks: Float32Array[];
+  } | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const fetchVisits = useCallback(async () => {
+    try {
+      const res = await fetch("/api/visits", { cache: "no-store" });
+      if (!res.ok) return;
+      const text = await res.text();
+      if (text !== lastVisitsJson.current) {
+        lastVisitsJson.current = text;
+        const body = JSON.parse(text);
+        setVisits(body.visits || []);
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  const fetchState = useCallback(async () => {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (!res.ok) return;
+      const text = await res.text();
+      if (text !== lastStateJson.current) {
+        lastStateJson.current = text;
+        setData(JSON.parse(text));
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    fetchVisits();
+    fetchState();
+    fetch("/api/proof-board", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => b && setProofVisits(b.visits || []))
+      .catch(() => {});
+
+    const id = window.setInterval(() => {
+      if (screen === "visit") fetchState();
+      else fetchVisits();
+    }, 3500);
+    return () => window.clearInterval(id);
+  }, [screen, fetchState, fetchVisits]);
+
+  useEffect(() => {
+    if (!analyzing) return;
+    const start = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedSec(((Date.now() - start) / 1000).toFixed(1));
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [analyzing]);
+
+  const maps = useMemo(() => {
+    const itemById = new Map((data?.items ?? []).map((it) => [it.id, it]));
+    const resultById = new Map((data?.results ?? []).map((r) => [r.itemId, r]));
+    const photoByFile = new Map((data?.photos ?? []).map((p) => [p.file, p]));
+    return { itemById, resultById, photoByFile };
+  }, [data]);
+
+  const metrics = useMemo(() => {
+    const items = (data?.items ?? []).filter((it) => it.type !== "Title" && it.type !== "Description" && it.type !== "Signature");
+    let ready = 0;
+    for (const it of items) {
+      const st = maps.resultById.get(it.id)?.status ?? "missing";
+      if (st === "filled" || st === "not_applicable") ready++;
+    }
+    const pct = items.length > 0 ? Math.round((ready / items.length) * 100) : 0;
+    return { ready, total: items.length, pct };
+  }, [data, maps]);
+
+  const selectedItem = selectedItemId ? maps.itemById.get(selectedItemId) ?? null : null;
+  const selectedResult = selectedItemId ? maps.resultById.get(selectedItemId) : undefined;
+
+  const openDetail = useCallback(
+    (itemId: string) => {
+      setSelectedItemId(itemId);
+      const res = maps.resultById.get(itemId);
+      setEditPartIds(res?.partIds ?? []);
+      setEditText(res?.text ?? "");
+      setSheetOpen(true);
+      if (activeTab === "proof") setActiveTab("checklist");
+    },
+    [maps, activeTab]
+  );
+
+  const openClientVisit = async (id: string) => {
+    try {
+      const res = await fetch("/api/visits/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body.visits) setVisits(body.visits.visits || []);
+      if (body.state) {
+        lastStateJson.current = JSON.stringify(body.state);
+        setData(body.state);
+      }
+      setSelectedItemId(null);
+      setSheetOpen(false);
+      setActiveTab("gate");
+      setScreen("visit");
+    } catch {
+      showToast("Could not open visit");
+    }
+  };
+
+  const createVisit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClientName.trim()) return;
+    setNewVisitOpen(false);
+    try {
+      const res = await fetch("/api/visits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientName: newClientName.trim(), subtitle: newClientSub.trim() || "Site visit" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not create visit");
+        return;
+      }
+      if (body.visits) setVisits(body.visits.visits || []);
+      if (body.state) {
+        lastStateJson.current = JSON.stringify(body.state);
+        setData(body.state);
+      }
+      setHasCustomUpload(true);
+      setNewClientName("");
+      setNewClientSub("");
+      setSelectedItemId(null);
+      setActiveTab("gate");
+      setScreen("visit");
+      showToast(`Started visit for ${body.visit?.clientName || "client"}`);
+    } catch {
+      showToast("Network error creating visit");
+    }
+  };
+
+  const runAnalyze = async (forceDemo = false) => {
+    if (analyzing) return;
+    setAnalyzing(true);
+    setElapsedSec("0.0");
+    setProgress({ photosDone: 0, photosTotal: 0, transcriptDone: false });
+    setScreen("visit");
+    setActiveTab("gate");
+
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ demo: forceDemo || !hasCustomUpload }),
+      });
+      if (!res.ok || !res.body) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Analysis failed");
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data:")) continue;
+          try {
+            const msg = JSON.parse(t.slice(5).trim());
+            if (msg.error) showToast(msg.error);
+            if (msg.progress) setProgress(msg.progress);
+          } catch { /* ignore */ }
+        }
+      }
+      showToast("Analysis complete");
+    } catch {
+      showToast("Connection error during analysis");
+    } finally {
+      setAnalyzing(false);
+      await fetchState();
+      await fetchVisits();
+    }
+  };
+
+  const submitOverride = async (payload: { itemId: string; partIds?: string[]; text?: string; notApplicableReason?: string }) => {
+    try {
+      const res = await fetch("/api/override", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not save");
+        return;
+      }
+      lastStateJson.current = JSON.stringify(body);
+      setData(body);
+      setSheetOpen(false);
+      showToast("Saved");
+      fetchVisits();
+    } catch {
+      showToast("Network error while saving");
+    }
+  };
+
+  const snapLivePhoto = async (file: File) => {
+    showToast("Checking photo...");
+    try {
+      const jpeg = await downscaleToJpeg(file, 1600);
+      const res = await fetch("/api/photo-live", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: jpeg,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not analyze photo");
+        return;
+      }
+      setHasCustomUpload(true);
+      if (body.state) {
+        lastStateJson.current = JSON.stringify(body.state);
+        setData(body.state);
+      }
+      showToast(body.usable ? `Photo saved (${body.slotsMatched || 0} slot matched)` : `Flagged: ${(body.issues || ["unclear"]).join(", ")}`);
+    } catch {
+      showToast("Error capturing photo");
+    }
+  };
+
+  const speakBlockers = async () => {
+    if (speaking) return;
+    setSpeaking(true);
+    showToast("Speaking blockers...");
+    try {
+      const res = await fetch("/api/voice/speak-blockers", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Could not speak blockers");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch {
+      showToast("Voice playback failed");
+    } finally {
+      setSpeaking(false);
+    }
+  };
+
+  const toggleVoiceNote = async () => {
+    if (recorderRef.current) {
+      const rec = recorderRef.current;
+      recorderRef.current = null;
+      setRecording(false);
+      rec.processor.disconnect();
+      rec.source.disconnect();
+      rec.stream.getTracks().forEach((t) => t.stop());
+      const sampleRate = rec.ctx.sampleRate;
+      await rec.ctx.close().catch(() => {});
+      showToast("Transcribing voice note...");
+      try {
+        const wav = encodeWav16k(rec.chunks, sampleRate);
+        const res = await fetch("/api/voice/note", {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wav,
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) showToast(body.error || "Voice note failed");
+        else {
+          showToast(`Voice note: "${String(body.text || "").slice(0, 60)}"`);
+          if (body.state) {
+            lastStateJson.current = JSON.stringify(body.state);
+            setData(body.state);
+          }
+        }
+      } catch {
+        showToast("Network error sending voice note");
+      }
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks: Float32Array[] = [];
+      processor.onaudioprocess = (ev) => chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      source.connect(processor);
+      processor.connect(ctx.destination);
+      recorderRef.current = { stream, ctx, source, processor, chunks };
+      setRecording(true);
+      showToast("Recording... tap Mic again to stop & apply");
+    } catch {
+      showToast("Microphone access denied");
+    }
+  };
+
+  const openQrCapture = async (itemId: string, partId: string | null, title: string) => {
+    setQrModal({ title: `Photo: ${title}`, loading: true });
+    try {
+      const qs = new URLSearchParams({ itemId });
+      if (partId) qs.set("partId", partId);
+      const res = await fetch(`/api/capture-link?${qs.toString()}`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.url) {
+        setQrModal({ title: `Photo: ${title}`, status: body.error || "Could not create capture link" });
+        return;
+      }
+      const token = new URL(body.url, location.origin).searchParams.get("token") ?? undefined;
+      setQrModal({ title: `Photo: ${title}`, url: body.url, qr: body.qr, token });
+    } catch {
+      setQrModal({ title: `Photo: ${title}`, status: "Network error creating capture link" });
+    }
+  };
+
+  const handleQrFile = async (file: File) => {
+    if (!qrModal?.token) return;
+    setQrModal((m) => (m ? { ...m, status: "Checking photo..." } : m));
+    try {
+      const jpeg = await downscaleToJpeg(file, 1600);
+      const res = await fetch(`/api/capture?token=${encodeURIComponent(qrModal.token)}`, {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: jpeg,
+      });
+      const body = await res.json().catch(() => ({}));
+      const ok = res.ok && body.accepted !== false && !body.error;
+      if (ok) {
+        setQrModal((m) => (m ? { ...m, status: "ACCEPTED! Photo added to visit." } : m));
+        showToast("Photo accepted");
+        await fetchState();
+        window.setTimeout(() => setQrModal(null), 900);
+      } else {
+        setQrModal((m) => (m ? { ...m, status: `REFUSED: ${body.reason || body.error || "Does not meet requirements"}` } : m));
+      }
+    } catch {
+      setQrModal((m) => (m ? { ...m, status: "Upload failed. Please retry." } : m));
+    }
+  };
+
+  const uploadTranscript = async (file: File) => {
+    try {
+      const text = await file.text();
+      const res = await fetch("/api/transcript", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+      if (!res.ok) { showToast("Transcript upload failed"); return; }
+      setHasCustomUpload(true);
+      showToast("Transcript uploaded");
+      await fetchState();
+    } catch { showToast("Could not upload transcript"); }
+  };
+
+  const uploadPhotos = async (files: FileList) => {
+    let n = 0;
+    for (const file of Array.from(files)) {
+      const res = await fetch("/api/photos", {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
+        body: file,
+      });
+      if (res.ok) n++;
+    }
+    if (n > 0) {
+      setHasCustomUpload(true);
+      showToast(`Uploaded ${n} photo${n === 1 ? "" : "s"}`);
+      await fetchState();
+    }
+  };
+
+  // Filtered Visits (Screen 1A)
+  const filteredVisits = useMemo(() => {
+    return visits.filter((v) => {
+      if (visitsFilter === "BLOCKED") return v.blockersCount > 0 && (v.photoCount > 0 || v.segmentCount > 0);
+      if (visitsFilter === "SAFE") return v.blockersCount === 0 && v.totalCount > 0;
+      return true;
+    });
+  }, [visits, visitsFilter]);
+
+  // Blockers grouped by owner
+  const blockers = data?.blockers ?? [];
+  const ownerGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    const order = ["Consultant on site", "Ask the homeowner", "Electrician"];
+    for (const b of blockers) counts.set(b.owner || "Unassigned", (counts.get(b.owner || "Unassigned") || 0) + 1);
+    const owners = [...order.filter((o) => counts.has(o)), ...[...counts.keys()].filter((o) => !order.includes(o))];
+    const activeOwner = ownerFilter !== "ALL" && counts.has(ownerFilter) ? ownerFilter : "ALL";
+    const list = activeOwner === "ALL" ? blockers : blockers.filter((b) => (b.owner || "Unassigned") === activeOwner);
+    const grouped = new Map<string, Blocker[]>();
+    for (const b of list) {
+      const k = b.owner || "Unassigned";
+      grouped.set(k, [...(grouped.get(k) ?? []), b]);
+    }
+    return { counts, owners, activeOwner, grouped };
+  }, [blockers, ownerFilter]);
+
+  // Checklist grouped by block -> segment
+  const checklistBlocks = useMemo(() => {
+    const all = (data?.items ?? []).filter((it) => it.type !== "Title" && it.type !== "Description");
+    let cAction = 0, cFilled = 0, cNa = 0;
+    for (const it of all) {
+      const st = maps.resultById.get(it.id)?.status ?? "missing";
+      if (st === "filled") cFilled++;
+      else if (st === "not_applicable") cNa++;
+      else cAction++;
+    }
+    const filtered = all.filter((it) => {
+      const st = maps.resultById.get(it.id)?.status ?? "missing";
+      if (checklistFilter === "ACTION") return st !== "filled" && st !== "not_applicable";
+      if (checklistFilter === "FILLED") return st === "filled";
+      if (checklistFilter === "NA") return st === "not_applicable";
+      return true;
+    });
+    const byBlock = new Map<string, { key: string; name: string; ready: number; total: number; segments: Map<string, FlatItem[]> }>();
+    for (const it of [...filtered].sort((a, b) => a.blockIndex - b.blockIndex)) {
+      const key = `${it.blockIndex}::${it.blockName}`;
+      if (!byBlock.has(key)) byBlock.set(key, { key, name: it.blockName || "General", ready: 0, total: 0, segments: new Map() });
+      const blk = byBlock.get(key)!;
+      blk.total++;
+      const st = maps.resultById.get(it.id)?.status ?? "missing";
+      if (st === "filled" || st === "not_applicable") blk.ready++;
+      const seg = it.segmentName || "Items";
+      blk.segments.set(seg, [...(blk.segments.get(seg) ?? []), it]);
+    }
+    return { total: all.length, cAction, cFilled, cNa, blocks: [...byBlock.values()] };
+  }, [data, maps, checklistFilter]);
+
+  const progressPct = Math.max(12, Math.min(98, Math.round(((progress.photosDone + (progress.transcriptDone ? 1 : 0)) / (progress.photosTotal + 1)) * 100)));
+
+  return (
+    <div className="min-h-screen bg-[#f4f6f9] text-slate-900">
+      {/* SCREEN 1: VISITS LIST (1A) */}
+      {screen === "visits" && (
+        <div className="min-h-screen flex flex-col">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">VisitProof Copilot</div>
+              <h1 className="text-xl font-extrabold tracking-tight leading-tight">Site Visits</h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setScreen("visit"); setActiveTab("proof"); }}
+              className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>Proof Board</span>
+            </button>
+          </header>
+
+          <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-28 space-y-3">
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              {(["ALL", "BLOCKED", "SAFE"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setVisitsFilter(key)}
+                  className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                    visitsFilter === key ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200"
+                  }`}
+                >
+                  {key === "ALL" ? `All (${visits.length})` : key === "BLOCKED" ? "Blocked" : "Safe"}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-3">
+              {filteredVisits.map((v) => {
+                const started = v.photoCount > 0 || v.segmentCount > 0 || v.readyCount > 0;
+                const isGreen = started && v.blockersCount === 0;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => openClientVisit(v.id)}
+                    className="w-full text-left p-4 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-slate-300 active:scale-[0.99] transition space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                          !started ? "bg-slate-100 text-slate-500" : isGreen ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"
+                        }`}>
+                          {isGreen ? <ShieldCheck className="w-5 h-5" /> : <Home className="w-5 h-5" />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[15px] font-extrabold truncate">{v.clientName}</div>
+                          <div className="text-xs text-slate-500 truncate">{v.subtitle || "Site visit"}</div>
+                        </div>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border shrink-0 ${
+                        !started ? "bg-slate-100 text-slate-600 border-slate-200" : isGreen ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-600 border-red-200"
+                      }`}>
+                        {!started ? "New" : isGreen ? "Safe" : `${v.blockersCount} left`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-500 pt-2.5 border-t border-slate-100 tabular-nums">
+                      <span>{v.photoCount} photos · {v.readyCount}/{v.totalCount} ready</span>
+                      <span className="text-blue-600 font-bold flex items-center gap-0.5">Open <ChevronRight className="w-3.5 h-3.5" /></span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white border border-dashed border-slate-300 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold">Testing or judging VisitProof?</div>
+                <div className="text-xs text-slate-500">Run the built-in solar &amp; heat-pump sample visit in one tap.</div>
+              </div>
+              <button
+                type="button"
+                aria-label="Analyze sample visit"
+                onClick={() => { setHasCustomUpload(false); runAnalyze(true); }}
+                className="h-10 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Analyze sample</span>
+              </button>
+            </div>
+          </main>
+
+          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 p-3 pb-safe">
+            <div className="max-w-2xl mx-auto">
+              <button
+                type="button"
+                onClick={() => setNewVisitOpen(true)}
+                className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[15px] flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 active:scale-[0.98] transition"
+              >
+                <Plus className="w-5 h-5" />
+                <span>Start New Site Visit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCREEN 2: ACTIVE CLIENT VISIT (Compact 2A + Big Touch Chrome) */}
+      {screen === "visit" && (
+        <div className="min-h-screen flex flex-col">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                aria-label="Back to visits"
+                onClick={() => { setSheetOpen(false); setScreen("visits"); }}
+                className="w-11 h-11 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0 active:scale-95 transition"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-[15px] font-extrabold leading-tight truncate">{data?.activeVisit?.clientName || "Site Visit"}</h1>
+                <div className="text-xs text-slate-500 truncate">{data?.meetingName || data?.activeVisit?.subtitle || "Site visit"}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={speakBlockers}
+              disabled={speaking}
+              aria-label="Speak blockers aloud"
+              className="w-11 h-11 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50"
+            >
+              <Volume2 className="w-5 h-5" />
+            </button>
+          </header>
+
+          {(analyzing || data?.running) && (
+            <div className="sticky top-[64px] z-20 bg-blue-50 border-b border-blue-200 px-4 py-2 text-xs font-bold text-blue-800">
+              <div className="flex justify-between mb-1.5 tabular-nums">
+                <span>{progress.photosTotal > 0 ? `Photos ${progress.photosDone}/${progress.photosTotal} · ` : ""}{progress.transcriptDone ? "Transcript done" : "Analyzing visit..."}</span>
+                <span>{elapsedSec}s</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-blue-200 overflow-hidden">
+                <div className="h-full bg-blue-600 rounded-full transition-all duration-300" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 pt-3.5 pb-40 lg:pb-24">
+            {/* Desktop Tabs */}
+            <nav className="hidden lg:inline-flex bg-slate-200/80 p-1 rounded-2xl gap-1 mb-4">
+              {([
+                ["gate", "Gate", blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-red-600 text-white" : "bg-emerald-600 text-white"],
+                ["checklist", "Checklist", `${metrics.ready}/${metrics.total}`, "bg-slate-900/10 text-slate-800"],
+                ["flags", "Flags", String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-red-600 text-white" : "bg-slate-900/10 text-slate-800"],
+                ["proof", "Proof Board", String(proofVisits.length), "bg-slate-900/10 text-slate-800"],
+              ] as const).map(([id, label, badge, badgeCls]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition ${
+                    activeTab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${badgeCls}`}>{badge}</span>
+                </button>
+              ))}
+            </nav>
+
+            <div className={`grid grid-cols-1 gap-4 items-start ${activeTab !== "proof" ? "lg:grid-cols-[minmax(0,1.3fr)_minmax(360px,0.85fr)]" : ""}`}>
+              <div className="space-y-3 min-w-0">
+                {/* TAB: GATE */}
+                {activeTab === "gate" && (
+                  <>
+                    {/* Compact Gate Strip */}
+                    <section className={`rounded-2xl px-4 py-3 text-white shadow-sm transition-colors duration-300 ${
+                      blockers.length > 0 ? "bg-gradient-to-br from-red-600 to-red-700" : "bg-gradient-to-br from-emerald-600 to-emerald-700"
+                    }`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-extrabold uppercase tracking-widest opacity-85">Can I leave?</div>
+                          <h2 className="text-lg font-extrabold leading-tight">
+                            {blockers.length > 0 ? `Not yet: ${blockers.length} blocker${blockers.length === 1 ? "" : "s"}` : "Safe to leave"}
+                          </h2>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-white/20 text-xs font-extrabold tabular-nums">{metrics.pct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/25 mt-2 overflow-hidden">
+                        <div className="h-full bg-white rounded-full transition-all duration-300" style={{ width: `${metrics.pct}%` }} />
+                      </div>
+                      <div className="flex justify-between text-[11px] font-semibold opacity-90 mt-1.5 tabular-nums">
+                        <span>{metrics.ready} of {metrics.total} ready</span>
+                        <span>{data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} segments</span>
+                      </div>
+                    </section>
+
+                    {/* Live Photo Strip */}
+                    {(data?.photos.length ?? 0) > 0 && (
+                      <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
+                        {data!.photos.slice(-12).map((p) => (
+                          <img
+                            key={p.id}
+                            src={p.url}
+                            alt={p.file}
+                            className={`w-14 h-14 rounded-xl object-cover shrink-0 border-2 bg-slate-900 ${p.usable ? "border-slate-200" : "border-red-500 opacity-70"}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Blockers */}
+                    <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-[15px] font-extrabold">Blockers</h3>
+                        <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{blockers.length}</span>
+                      </div>
+
+                      {blockers.length === 0 ? (
+                        <div className="py-6 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
+                          <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                          <span>No blockers remaining. You are clear to leave.</span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                            <button
+                              type="button"
+                              onClick={() => setOwnerFilter("ALL")}
+                              className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                                ownerGroups.activeOwner === "ALL" ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                              }`}
+                            >
+                              All ({blockers.length})
+                            </button>
+                            {ownerGroups.owners.map((owner) => (
+                              <button
+                                key={owner}
+                                type="button"
+                                onClick={() => setOwnerFilter(owner)}
+                                className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                                  ownerGroups.activeOwner === owner ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                                }`}
+                              >
+                                {owner} ({ownerGroups.counts.get(owner)})
+                              </button>
+                            ))}
+                          </div>
+
+                          {[...ownerGroups.grouped.entries()].map(([owner, list]) => (
+                            <div key={owner} className="space-y-2.5">
+                              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{owner} ({list.length})</div>
+                              {list.map((b, idx) => {
+                                const item = maps.itemById.get(b.itemId);
+                                const isPhoto = b.kind === "photo" || item?.type === "Image";
+                                return (
+                                  <div key={`${b.itemId}-${b.partId ?? idx}`} className="p-3.5 rounded-2xl bg-white border border-slate-200 border-l-4 border-l-red-500 shadow-xs space-y-2.5">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="text-sm font-extrabold leading-snug">{b.title}</div>
+                                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
+                                        b.kind === "conflict" ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-red-50 text-red-600 border-red-200"
+                                      }`}>
+                                        {b.kind}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-slate-500">{b.reason}</div>
+                                    <div className="flex gap-2">
+                                      {isPhoto && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openQrCapture(b.itemId, b.partId, b.title)}
+                                          className="flex-1 h-11 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                                        >
+                                          <Camera className="w-4 h-4" />
+                                          <span>Take photo</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => openDetail(b.itemId)}
+                                        className={`h-11 px-4 rounded-xl text-xs font-bold active:scale-95 transition ${
+                                          isPhoto ? "bg-slate-100 text-slate-800" : "flex-1 bg-slate-900 text-white"
+                                        }`}
+                                      >
+                                        Answer
+                                      </button>
+                                      {b.itemId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => { setNaModal({ itemId: b.itemId, title: b.title }); setNaReason(""); }}
+                                          className="h-11 px-3.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold active:scale-95 transition"
+                                        >
+                                          N/A
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </section>
+                  </>
+                )}
+
+                {/* TAB: CHECKLIST */}
+                {activeTab === "checklist" && (
+                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[15px] font-extrabold">Checklist &amp; Evidence</h3>
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{checklistBlocks.total}</span>
+                    </div>
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                      {([
+                        ["ALL", `All (${checklistBlocks.total})`],
+                        ["ACTION", `Needs action (${checklistBlocks.cAction})`],
+                        ["FILLED", `Filled (${checklistBlocks.cFilled})`],
+                        ["NA", `N/A (${checklistBlocks.cNa})`],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setChecklistFilter(key)}
+                          className={`h-10 px-4 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                            checklistFilter === key ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {checklistBlocks.blocks.map((blk) => {
+                        const isOpen = openBlocks[blk.key] ?? (blk.ready < blk.total || checklistFilter !== "ALL");
+                        return (
+                          <div key={blk.key} className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50">
+                            <button
+                              type="button"
+                              onClick={() => setOpenBlocks((prev) => ({ ...prev, [blk.key]: !isOpen }))}
+                              className="w-full min-h-[52px] px-4 py-3 bg-white flex items-center justify-between text-left font-extrabold text-sm"
+                            >
+                              <span>{blk.name}</span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-bold tabular-nums">{blk.ready}/{blk.total}</span>
+                            </button>
+                            {isOpen && (
+                              <div className="p-2.5 border-t border-slate-200 space-y-2">
+                                {[...blk.segments.entries()].map(([segName, segItems]) => (
+                                  <div key={segName} className="space-y-2">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-1 pt-1">{segName}</div>
+                                    {segItems.map((item) => {
+                                      const res = maps.resultById.get(item.id);
+                                      const st = statusMeta(res?.status ?? "missing");
+                                      return (
+                                        <button
+                                          key={item.id}
+                                          type="button"
+                                          onClick={() => openDetail(item.id)}
+                                          className={`w-full text-left p-3.5 rounded-xl bg-white border transition space-y-1 ${
+                                            selectedItemId === item.id ? "border-blue-600 ring-2 ring-blue-100" : "border-slate-200 hover:border-slate-300"
+                                          }`}
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <span className="text-sm font-bold leading-snug">{item.title}</span>
+                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${st.cls}`}>{st.label}</span>
+                                          </div>
+                                          <div className="text-xs text-slate-500">{summarizeValue(item, res)}</div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* TAB: FLAGS */}
+                {activeTab === "flags" && (
+                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[15px] font-extrabold">Risk Flags &amp; Conflicts</h3>
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{data?.flags.length ?? 0}</span>
+                    </div>
+                    {(data?.flags.length ?? 0) === 0 ? (
+                      <div className="py-6 text-center text-sm text-slate-500">No risk flags raised yet.</div>
+                    ) : (
+                      data!.flags.map((f, idx) => (
+                        <div key={idx} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                            f.level === "high" ? "bg-red-50 text-red-600 border-red-200" : f.level === "medium" ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-blue-50 text-blue-700 border-blue-200"
+                          }`}>
+                            {f.level}
+                          </span>
+                          <p className="text-sm text-slate-800">{f.text}</p>
+                          {f.itemIds.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {f.itemIds.map((id) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() => openDetail(id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700"
+                                >
+                                  {maps.itemById.get(id)?.title || id}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {f.evidence.map((ev, i) =>
+                            ev.kind === "photo" && maps.photoByFile.get(ev.file) ? (
+                              <PhotoEvidenceCard key={i} url={maps.photoByFile.get(ev.file)!.url} caption={ev.note} box={ev.box} />
+                            ) : null
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </section>
+                )}
+
+                {/* TAB: PROOF BOARD */}
+                {activeTab === "proof" && (
+                  <section className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">{proofVisits.length}</span>
+                    </div>
+                    <p className="text-xs text-slate-500">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {proofVisits.map((v) => (
+                        <div key={v.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                          <div className="text-sm font-extrabold">{v.name}</div>
+                          <div className="text-xs text-slate-600 tabular-nums">
+                            Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {v.checks.map((c, i) => (
+                              <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                c.passed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-600 border-red-200"
+                              }`}>
+                                {c.passed ? "PASS" : "MISS"}: {c.name}
+                              </span>
+                            ))}
+                          </div>
+                          <div className={`text-xs ${v.honestFailures.length > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                            {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+
+              {/* DESKTOP INSPECTOR & MOBILE BOTTOM SHEET (2C) */}
+              {activeTab !== "proof" && (
+                <>
+                  {sheetOpen && (
+                    <div
+                      onClick={() => setSheetOpen(false)}
+                      className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[2px] lg:hidden"
+                    />
+                  )}
+                  <aside
+                    className={`bg-white border-slate-200 lg:sticky lg:top-20 lg:max-h-[calc(100vh-160px)] lg:overflow-y-auto lg:rounded-2xl lg:border lg:p-4 lg:shadow-sm
+                      max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-50 max-lg:max-h-[88dvh] max-lg:overflow-y-auto max-lg:rounded-t-3xl max-lg:p-4 max-lg:pb-8 max-lg:shadow-2xl max-lg:transition-transform max-lg:duration-200
+                      ${sheetOpen ? "max-lg:translate-y-0" : "max-lg:translate-y-full max-lg:pointer-events-none"}`}
+                  >
+                    <div className="w-11 h-1 rounded-full bg-slate-300 mx-auto mb-3 lg:hidden" />
+                    {!selectedItem ? (
+                      <div className="py-10 text-center text-sm text-slate-500">Tap any blocker or checklist item to inspect evidence or edit.</div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${statusMeta(selectedResult?.status ?? "missing").cls}`}>
+                              {statusMeta(selectedResult?.status ?? "missing").label}
+                            </span>
+                            <h3 className="text-base font-extrabold mt-1">{selectedItem.title}</h3>
+                          </div>
+                          <button type="button" onClick={() => setSheetOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center shrink-0">
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {selectedItem.description && <p className="text-xs text-slate-500">{selectedItem.description}</p>}
+                        {selectedResult?.note && (
+                          <div className="p-2.5 rounded-xl bg-slate-50 border-l-4 border-l-blue-600 text-xs text-slate-700">{selectedResult.note}</div>
+                        )}
+
+                        {/* Quotes */}
+                        {(selectedResult?.evidence ?? []).filter((e) => e.kind === "quote").map((q, i) =>
+                          q.kind === "quote" ? (
+                            <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                              <div className="font-extrabold text-blue-700 tabular-nums">
+                                {formatTime(q.timeSeconds)} · {data?.segments[q.segmentIndex]?.speaker || "Speaker"}
+                              </div>
+                              <div className="text-slate-700">"{q.quote}"</div>
+                            </div>
+                          ) : null
+                        )}
+
+                        {/* Photo Evidence */}
+                        {(selectedResult?.evidence ?? []).filter((e) => e.kind === "photo").map((ev, i) => {
+                          if (ev.kind !== "photo") return null;
+                          const ph = maps.photoByFile.get(ev.file);
+                          return ph ? <PhotoEvidenceCard key={i} url={ph.url} caption={ev.note || ph.file} box={ev.box} /> : null;
+                        })}
+
+                        {/* Edit Controls */}
+                        <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                          <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Edit or override</div>
+                          {selectedItem.type === "Image" ? (
+                            <div className="space-y-2">
+                              {(selectedItem.parts.length > 0 ? selectedItem.parts : [{ id: "", text: selectedItem.title }]).map((part) => (
+                                <div key={part.id || "main"} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold">{part.text}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openQrCapture(selectedItem.id, part.id || null, part.text)}
+                                    className="h-10 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5"
+                                  >
+                                    <Camera className="w-4 h-4" />
+                                    <span>Take photo</span>
+                                  </button>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
+                                className="w-full h-11 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                              >
+                                Mark Not Applicable
+                              </button>
+                            </div>
+                          ) : selectedItem.type === "Radio" || selectedItem.type === "Checkbox" ? (
+                            <div className="space-y-2">
+                              {selectedItem.parts.map((part) => {
+                                const checked = editPartIds.includes(part.id);
+                                return (
+                                  <button
+                                    key={part.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (selectedItem.type === "Radio") setEditPartIds([part.id]);
+                                      else setEditPartIds((prev) => (prev.includes(part.id) ? prev.filter((x) => x !== part.id) : [...prev, part.id]));
+                                    }}
+                                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left text-sm font-semibold flex items-center justify-between transition ${
+                                      checked ? "bg-blue-50 border-blue-600 text-blue-800" : "bg-white border-slate-200 text-slate-800"
+                                    }`}
+                                  >
+                                    <span>{part.text}</span>
+                                    {checked && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
+                                  </button>
+                                );
+                              })}
+                              <div className="flex gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => submitOverride({ itemId: selectedItem.id, partIds: editPartIds })}
+                                  className="flex-1 h-12 rounded-xl bg-slate-900 text-white text-sm font-extrabold"
+                                >
+                                  Save &amp; Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
+                                  className="h-12 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold"
+                                >
+                                  N/A
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <textarea
+                                rows={3}
+                                value={editText}
+                                onChange={(e) => setEditText(e.target.value)}
+                                placeholder="Enter answer..."
+                                className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => submitOverride({ itemId: selectedItem.id, text: editText.trim() })}
+                                  className="flex-1 h-12 rounded-xl bg-slate-900 text-white text-sm font-extrabold"
+                                >
+                                  Save &amp; Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setNaModal({ itemId: selectedItem.id, title: selectedItem.title }); setNaReason(""); }}
+                                  className="h-12 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold"
+                                >
+                                  N/A
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </aside>
+                </>
+              )}
+            </div>
+          </main>
+
+          {/* BIG TOUCH-FRIENDLY BOTTOM CHROME (Capture Dock + 4-Icon Tab Bar) */}
+          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.08)] pb-safe">
+            <div className="max-w-2xl mx-auto px-3 py-2 flex items-center gap-2">
+              <label className="relative overflow-hidden w-[50px] h-[50px] rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition" title="Snap site photo">
+                <Camera className="w-5 h-5" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                  onChange={(e) => { if (e.target.files?.[0]) snapLivePhoto(e.target.files[0]); e.target.value = ""; }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={toggleVoiceNote}
+                title="Record conversation"
+                className={`w-[50px] h-[50px] rounded-2xl text-white flex items-center justify-center shrink-0 active:scale-95 transition ${
+                  recording ? "bg-slate-900 ring-4 ring-red-400/50" : "bg-red-600"
+                }`}
+              >
+                {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadOpen(true)}
+                title="Import files"
+                className="w-[50px] h-[50px] rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0 active:scale-95 transition"
+              >
+                <Paperclip className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                disabled={analyzing}
+                aria-label="Analyze visit"
+                onClick={() => runAnalyze(false)}
+                className="flex-1 h-[50px] rounded-2xl bg-slate-900 text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+              >
+                <ShieldCheck className="w-5 h-5" />
+                <span>{analyzing ? "Checking..." : "Check Visit"}</span>
+              </button>
+            </div>
+
+            <nav className="lg:hidden grid grid-cols-4 gap-1 px-2 py-1.5 border-t border-slate-200">
+              {([
+                ["gate", "Gate", Shield, blockers.length > 0 ? String(blockers.length) : "OK", blockers.length > 0 ? "bg-red-600 text-white" : "bg-emerald-600 text-white"],
+                ["checklist", "Checklist", CheckCircle2, `${metrics.ready}/${metrics.total}`, "bg-slate-200 text-slate-800"],
+                ["flags", "Flags", Flag, String(data?.flags.length ?? 0), (data?.flags.length ?? 0) > 0 ? "bg-red-600 text-white" : "bg-slate-200 text-slate-800"],
+                ["proof", "Proof", BarChart3, String(proofVisits.length), "bg-slate-200 text-slate-800"],
+              ] as const).map(([id, label, Icon, badge, badgeCls]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={`relative min-h-[58px] rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-bold transition ${
+                    activeTab === id ? "bg-blue-50 text-blue-600" : "text-slate-500"
+                  }`}
+                >
+                  <Icon className="w-[22px] h-[22px]" />
+                  <span>{label}</span>
+                  <span className={`absolute top-1 right-2 px-1.5 min-w-[20px] h-5 rounded-full text-[10px] font-extrabold flex items-center justify-center ${badgeCls}`}>
+                    {badge}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          </div>
+        </div>
+      )}
+
+      {/* NEW VISIT MODAL */}
+      {newVisitOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+          <form onSubmit={createVisit} className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold">Start New Site Visit</h3>
+              <button type="button" onClick={() => setNewVisitOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Client or Property Name</label>
+              <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} required placeholder="e.g. Weber House, Hauptstr. 12" className="w-full h-12 rounded-xl border border-slate-300 px-3.5 text-sm" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Project Scope</label>
+              <input value={newClientSub} onChange={(e) => setNewClientSub(e.target.value)} placeholder="e.g. Oil boiler to Heat pump" className="w-full h-12 rounded-xl border border-slate-300 px-3.5 text-sm" />
+            </div>
+            <button type="submit" className="w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm">Create &amp; Open Visit</button>
+          </form>
+        </div>
+      )}
+
+      {/* IMPORT MODAL */}
+      {uploadOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold">Import Visit Files</h3>
+              <button type="button" onClick={() => setUploadOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} transcript segments loaded
+            </div>
+            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-slate-300 bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
+              <span>Import transcript (.json)</span>
+              <input type="file" accept=".json,application/json" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) uploadTranscript(e.target.files[0]); e.target.value = ""; }} />
+            </label>
+            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-slate-300 bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
+              <span>Import photos (JPEG / PNG)</span>
+              <input type="file" accept="image/jpeg,image/png,image/*" multiple className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.length) uploadPhotos(e.target.files); e.target.value = ""; }} />
+            </label>
+            <button type="button" onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm">Analyze visit now</button>
+          </div>
+        </div>
+      )}
+
+      {/* QR CAPTURE MODAL */}
+      {qrModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold truncate">{qrModal.title}</h3>
+              <button type="button" onClick={() => setQrModal(null)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            {qrModal.loading ? (
+              <div className="py-8 text-center text-sm text-slate-500">Generating capture link...</div>
+            ) : (
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-2">
+                {qrModal.qr && <img src={qrModal.qr} alt="Capture QR" className="w-52 h-52 rounded-xl bg-white p-2" />}
+                {qrModal.url && <a href={qrModal.url} target="_blank" rel="noreferrer" className="text-xs text-blue-600 break-all text-center">{qrModal.url}</a>}
+              </div>
+            )}
+            <label className="relative overflow-hidden w-full h-12 rounded-xl bg-blue-600 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer">
+              <Camera className="w-4 h-4" />
+              <span>Open camera on this device</span>
+              <input type="file" accept="image/*" capture="environment" className="absolute inset-0 opacity-0 cursor-pointer" onChange={(e) => { if (e.target.files?.[0]) handleQrFile(e.target.files[0]); e.target.value = ""; }} />
+            </label>
+            {qrModal.status && (
+              <div className="p-3 rounded-xl bg-slate-100 text-xs font-bold text-center text-slate-800">{qrModal.status}</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* N/A MODAL */}
+      {naModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!naReason.trim()) return;
+              submitOverride({ itemId: naModal.itemId, notApplicableReason: naReason.trim() });
+              setNaModal(null);
+            }}
+            className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold truncate">Not applicable: {naModal.title}</h3>
+              <button type="button" onClick={() => setNaModal(null)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <textarea
+              rows={3}
+              required
+              value={naReason}
+              onChange={(e) => setNaReason(e.target.value)}
+              placeholder="Why does this item not apply?"
+              className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+            />
+            <button type="submit" className="w-full h-12 rounded-xl bg-slate-900 text-white font-extrabold text-sm">Save as N/A</button>
+          </form>
+        </div>
+      )}
+
+      {/* TOAST */}
+      {toast && (
+        <div className="fixed bottom-36 lg:bottom-20 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white px-4 py-2.5 rounded-full text-xs font-bold shadow-xl flex items-center gap-2 max-w-[90vw]">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="truncate">{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}

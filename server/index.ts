@@ -762,9 +762,36 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "GET" && url.pathname.startsWith("/assets/")) {
+        const safeName = sanitizeFilename(url.pathname.slice("/assets/".length), "");
+        if (safeName) {
+          const assetPath = join(resolve("web-dist/assets"), safeName);
+          if (existsSync(assetPath)) {
+            const content = await readFile(assetPath);
+            const ext = extname(safeName).toLowerCase();
+            const contentType =
+              ext === ".js"
+                ? "text/javascript; charset=utf-8"
+                : ext === ".css"
+                  ? "text/css; charset=utf-8"
+                  : "application/octet-stream";
+            res.writeHead(200, {
+              ...SECURITY_HEADERS,
+              "Content-Type": contentType,
+              "Cache-Control": "public, max-age=31536000, immutable",
+            });
+            res.end(content);
+            return;
+          }
+        }
+      }
+
       if (method === "GET" && Object.prototype.hasOwnProperty.call(STATIC_FILES, url.pathname)) {
         const entry = STATIC_FILES[url.pathname];
-        const filePath = join(webDir, entry.file);
+        const builtIndex = resolve("web-dist/index.html");
+        const useBuilt =
+          (url.pathname === "/" || url.pathname === "/index.html") && existsSync(builtIndex);
+        const filePath = useBuilt ? builtIndex : join(webDir, entry.file);
         const content = await readFile(filePath);
         res.writeHead(200, {
           ...SECURITY_HEADERS,
