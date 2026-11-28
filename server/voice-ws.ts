@@ -28,12 +28,12 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
 function streamTtsToClient(
   clientWs: WebSocket,
   text: string,
-  onDone: () => void,
+  onDone: (cancelled: boolean) => void,
   signal: { cancelled: boolean }
 ): WebSocket | null {
   const apiKey = getGradiumKey();
   if (!apiKey || !text.trim()) {
-    onDone();
+    onDone(signal.cancelled);
     return null;
   }
 
@@ -44,11 +44,13 @@ function streamTtsToClient(
     if (finished) return;
     finished = true;
     try {
-      if (ttsWs.readyState === WebSocket.OPEN || ttsWs.readyState === WebSocket.CONNECTING) {
+      if (ttsWs.readyState === WebSocket.OPEN) {
         ttsWs.close();
+      } else if (ttsWs.readyState === WebSocket.CONNECTING) {
+        ttsWs.terminate();
       }
     } catch { /* ignore */ }
-    onDone();
+    onDone(signal.cancelled);
   };
 
   ttsWs.on("open", () => {
@@ -162,25 +164,30 @@ export function attachVoiceWebSocket(
 
     const stopActiveTts = () => {
       ttsCancel.cancelled = true;
-      if (activeTts) {
+      const oldTts = activeTts;
+      activeTts = null;
+      if (oldTts) {
         try {
-          activeTts.close();
+          if (oldTts.readyState === WebSocket.OPEN) oldTts.close();
+          else if (oldTts.readyState === WebSocket.CONNECTING) oldTts.terminate();
         } catch { /* ignore */ }
-        activeTts = null;
       }
     };
 
     const closeStt = () => {
+      const old = sttWs;
+      sttWs = null;
       sttReady = false;
       pendingAudio = [];
-      if (sttWs) {
+      if (old) {
         try {
-          if (sttWs.readyState === WebSocket.OPEN) {
-            sttWs.send(JSON.stringify({ type: "end_of_stream" }));
+          if (old.readyState === WebSocket.OPEN) {
+            old.send(JSON.stringify({ type: "end_of_stream" }));
+            old.close();
+          } else if (old.readyState === WebSocket.CONNECTING) {
+            old.terminate();
           }
-          sttWs.close();
         } catch { /* ignore */ }
-        sttWs = null;
       }
     };
 
@@ -192,6 +199,7 @@ export function attachVoiceWebSocket(
       sttWs = ws;
 
       ws.on("open", () => {
+        if (sttWs !== ws || closed) return;
         ws.send(
           JSON.stringify({
             type: "setup",
@@ -203,6 +211,7 @@ export function attachVoiceWebSocket(
       });
 
       ws.on("message", (raw: RawData) => {
+        if (sttWs !== ws || closed) return;
         let msg: { type?: string; text?: string; message?: string };
         try {
           msg = JSON.parse(raw.toString("utf8")) as { type?: string; text?: string; message?: string };
@@ -237,9 +246,8 @@ export function attachVoiceWebSocket(
       });
 
       ws.on("error", () => {
-        if (!closed) {
-          sendJson(clientWs, { type: "error", message: "Gradium STT connection error" });
-        }
+        if (sttWs !== ws || closed) return;
+        sendJson(clientWs, { type: "error", message: "Gradium STT connection error" });
       });
 
       ws.on("close", () => {
@@ -277,13 +285,12 @@ export function attachVoiceWebSocket(
         activeTts = streamTtsToClient(
           clientWs,
           answer,
-          () => {
+          (wasCancelled) => {
             activeTts = null;
+            if (wasCancelled || closed) return;
             answering = false;
-            if (!closed) {
-              sendJson(clientWs, { type: "audio_end" });
-              openStt();
-            }
+            sendJson(clientWs, { type: "audio_end" });
+            openStt();
           },
           ttsCancel
         );
