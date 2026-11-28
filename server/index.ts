@@ -37,6 +37,7 @@ import { VisitState, type StoredPhoto } from "./state.ts";
 import { VisitManager } from "./visits.ts";
 import { attachVoiceWebSocket } from "./voice-ws.ts";
 import { checkVonageVerify, sendVonageSms, startVonageVerify } from "./vonage.ts";
+import { ensureClickHouseSchema, queryClickHouseAnalytics, trackEvent } from "./clickhouse.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -425,6 +426,20 @@ export function createServer(options: ServerOptions = {}): http.Server {
         },
       });
 
+      const filledCount = state.results.filter((r) => r.status === "filled").length;
+      trackEvent({
+        visitId: manager.activeId,
+        clientName: manager.getActiveMeta().clientName,
+        eventType: "visit_analysis",
+        status: "ok",
+        latencyMs: Math.round(performance.now() - totalStart),
+        tokens: transcriptResult.out.tokens,
+        itemsFilled: filledCount,
+        blockersCount: state.blockers.length,
+        flagsCount: state.flags.length,
+        detail: `${photosToAnalyze.length} photos, ${transcriptToAnalyze?.segments.length ?? 0} transcript turns`,
+      });
+
       state.running = false;
       sendEvent(true);
       res.end();
@@ -492,6 +507,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
     const discard = () => void classification.finally(() => unlink(diskPath).catch(() => {}));
 
     try {
+      const gateStart = performance.now();
       const slotTitle = part?.text ? `${item.title}: ${part.text}` : item.title;
       const requirements = [item.description, part?.description].filter(Boolean).join(". ") || "No extra description";
       const gatePrompt = [
@@ -514,9 +530,20 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       if (!gateRes.data.accepted) {
         discard();
+        const reason = gateRes.data.reason?.trim() || "Photo does not meet the requirements. Please retake it.";
+        trackEvent({
+          visitId: verified.visitId,
+          clientName: manager.getMetaById(verified.visitId)?.clientName || "Site visit",
+          eventType: "photo_gate",
+          status: "refused",
+          latencyMs: Math.round(performance.now() - gateStart),
+          tokens: gateRes.tokens,
+          blockersCount: state.blockers.length,
+          detail: `${slotTitle}: ${reason}`,
+        });
         sendJson(res, 200, {
           accepted: false,
-          reason: gateRes.data.reason?.trim() || "Photo does not meet the requirements. Please retake it.",
+          reason,
           pendingSlots: verified.itemId ? undefined : getPendingPhotoSlots(state),
         });
         return;
@@ -532,10 +559,22 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       const stored: StoredPhoto = { id, file: displayFile, path: diskPath };
       await state.addCapturedPhoto(stored, analysis);
+      const acceptReason = gateRes.data.reason?.trim() || "Photo accepted";
+      trackEvent({
+        visitId: verified.visitId,
+        clientName: manager.getMetaById(verified.visitId)?.clientName || "Site visit",
+        eventType: "photo_gate",
+        status: "accepted",
+        latencyMs: Math.round(performance.now() - gateStart),
+        tokens: gateRes.tokens,
+        itemsFilled: 1,
+        blockersCount: state.blockers.length,
+        detail: `${slotTitle}: ${acceptReason}`,
+      });
 
       sendJson(res, 200, {
         accepted: true,
-        reason: gateRes.data.reason?.trim() || "Photo accepted",
+        reason: acceptReason,
         photo: {
           id: stored.id,
           file: stored.file,
@@ -612,6 +651,12 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       if (method === "GET" && url.pathname === "/api/state") {
         sendJson(res, 200, withActiveMeta(state));
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/analytics") {
+        const analytics = await queryClickHouseAnalytics();
+        sendJson(res, 200, analytics);
         return;
       }
 
@@ -959,6 +1004,14 @@ export function createServer(options: ServerOptions = {}): http.Server {
           throw new HttpError(400, "requestId and code are required");
         }
         const result = await checkVonageVerify(body.requestId, body.code);
+        trackEvent({
+          visitId: manager.activeId,
+          clientName: manager.getActiveMeta().clientName,
+          eventType: "vonage_2fa",
+          status: result.verified ? "granted" : "denied",
+          latencyMs: 0,
+          detail: result.reason,
+        });
         sendJson(res, result.verified ? 200 : 403, {
           ok: result.verified,
           verified: result.verified,
@@ -1156,6 +1209,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
     }
   });
 
+  void ensureClickHouseSchema();
   attachVoiceWebSocket(server, manager, adminToken);
   return server;
 }

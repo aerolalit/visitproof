@@ -2,6 +2,7 @@ import type http from "node:http";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { answerVisitQuestion, applyVoiceUpdates } from "./gradium.ts";
+import { trackEvent } from "./clickhouse.ts";
 import { parseCookies, safeEqual } from "./security.ts";
 import { analyzeTranscript } from "./transcript.ts";
 import type { VisitManager } from "./visits.ts";
@@ -270,6 +271,7 @@ export function attachVoiceWebSocket(
       sendJson(clientWs, { type: "thinking", question });
 
       try {
+        const turnStart = performance.now();
         const state = manager.getActiveState();
         const { answer, updates } = await answerVisitQuestion(question, {
           clientName: manager.getActiveMeta().clientName,
@@ -286,6 +288,17 @@ export function attachVoiceWebSocket(
             await state.appendVoiceTurns([{ speaker: "Consultant", text: question }]);
           }
         }
+
+        trackEvent({
+          visitId: manager.activeId,
+          clientName: manager.getActiveMeta().clientName,
+          eventType: "voice_call",
+          status: "ok",
+          latencyMs: Math.round(performance.now() - turnStart),
+          itemsFilled: updatedCount,
+          blockersCount: state.blockers.length,
+          detail: updatedCount > 0 ? `Updated ${updatedCount} item(s) via Call Mode` : "Answered visit question via Call Mode",
+        });
 
         if (closed) return;
         sendJson(clientWs, {

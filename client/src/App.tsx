@@ -102,6 +102,27 @@ type ProofVisit = {
   checks: { name: string; passed: boolean; detail: string }[];
   honestFailures: string[];
 };
+type AnalyticsData = {
+  configured: boolean;
+  summary: {
+    totalEvents: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    totalTokens: number;
+    gateAccepted: number;
+    gateRefused: number;
+    voiceTurns: number;
+  };
+  byType: { eventType: string; count: number; avgMs: number }[];
+  recent: {
+    createdAt: string;
+    clientName: string;
+    eventType: string;
+    status: string;
+    latencyMs: number;
+    detail: string;
+  }[];
+};
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -174,6 +195,7 @@ export default function App() {
   const [visitsFilter, setVisitsFilter] = useState<"ALL" | "BLOCKED" | "SAFE">("ALL");
   const [data, setData] = useState<PublicState | null>(null);
   const [proofVisits, setProofVisits] = useState<ProofVisit[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
 
   const [ownerFilter, setOwnerFilter] = useState("ALL");
   const [checklistFilter, setChecklistFilter] = useState<"ALL" | "ACTION" | "FILLED" | "NA">("ALL");
@@ -356,6 +378,21 @@ export default function App() {
       }
     } catch { /* ignore */ }
   }, []);
+
+  const fetchAnalytics = useCallback(async () => {
+    try {
+      const res = await fetch("/api/analytics", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = (await res.json()) as AnalyticsData;
+      setAnalytics(body);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (screen === "visit" && activeTab === "proof") {
+      void fetchAnalytics();
+    }
+  }, [screen, activeTab, fetchAnalytics]);
 
   useEffect(() => {
     fetchVisits();
@@ -2254,35 +2291,118 @@ export default function App() {
 
                 {/* TAB: PROOF BOARD */}
                 {activeTab === "proof" && (
-                  <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{proofVisits.length}</span>
-                    </div>
-                    <p className="text-xs text-[#6E6D66]">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {proofVisits.map((v) => (
-                        <div key={v.id} className="p-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
-                          <div className="text-sm font-extrabold">{v.name}</div>
-                          <div className="text-xs text-[#5C5C57] tabular-nums">
-                            Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
+                  <div className="space-y-4">
+                    {analytics?.configured && (
+                      <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#787770]">ClickHouse Cloud · Live SQL</div>
+                            <h3 className="text-[15px] font-extrabold">AI Agent Observability</h3>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => void fetchAnalytics()}
+                            className="h-8 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-xs font-bold text-[#141413]"
+                          >
+                            Refresh
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Events Logged</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">{analytics.summary.totalEvents}</div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">p95 Latency</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {(analytics.summary.p95LatencyMs / 1000).toFixed(1)}s
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Photo Gate</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {analytics.summary.gateAccepted} ok / {analytics.summary.gateRefused} ref
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Gemini Tokens</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {analytics.summary.totalTokens >= 1000
+                                ? `${(analytics.summary.totalTokens / 1000).toFixed(1)}k`
+                                : analytics.summary.totalTokens}
+                            </div>
+                          </div>
+                        </div>
+
+                        {analytics.byType.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {v.checks.map((c, i) => (
-                              <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                                c.passed ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
-                              }`}>
-                                {c.passed ? "PASS" : "MISS"}: {c.name}
+                            {analytics.byType.map((row) => (
+                              <span
+                                key={row.eventType}
+                                className="px-2.5 py-1 rounded-full bg-[#F6F6F4] border border-[#E4E4DF] text-[11px] font-bold text-[#141413] tabular-nums"
+                              >
+                                {row.eventType}: {row.count} ({(row.avgMs / 1000).toFixed(1)}s avg)
                               </span>
                             ))}
                           </div>
-                          <div className={`text-xs ${v.honestFailures.length > 0 ? "text-[#C8372D]" : "text-[#1E7F4E]"}`}>
-                            {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
+                        )}
+
+                        {analytics.recent.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">Recent Live Traces</div>
+                            {analytics.recent.slice(0, 5).map((ev, idx) => (
+                              <div key={idx} className="p-2.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-extrabold text-[#141413] truncate">
+                                    {ev.clientName} · <span className="font-bold text-[#6E6D66]">{ev.eventType}</span>
+                                  </div>
+                                  {ev.detail && <div className="text-[11px] text-[#5C5C57] truncate">{ev.detail}</div>}
+                                </div>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
+                                  ev.status === "refused" || ev.status === "denied" || ev.status === "error"
+                                    ? "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                                    : "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]"
+                                }`}>
+                                  {ev.status}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
+                        )}
+                      </section>
+                    )}
+
+                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{proofVisits.length}</span>
+                      </div>
+                      <p className="text-xs text-[#6E6D66]">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {proofVisits.map((v) => (
+                          <div key={v.id} className="p-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
+                            <div className="text-sm font-extrabold">{v.name}</div>
+                            <div className="text-xs text-[#5C5C57] tabular-nums">
+                              Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {v.checks.map((c, i) => (
+                                <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                  c.passed ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
+                                }`}>
+                                  {c.passed ? "PASS" : "MISS"}: {c.name}
+                                </span>
+                              ))}
+                            </div>
+                            <div className={`text-xs ${v.honestFailures.length > 0 ? "text-[#C8372D]" : "text-[#1E7F4E]"}`}>
+                              {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  </div>
                 )}
               </div>
 

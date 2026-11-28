@@ -19,6 +19,7 @@ VisitProof takes unsorted site-visit photos and live voice/transcript notes, fil
 - **Multimodal Speaker Diarization (`Consultant` vs. `Homeowner`):** Stopping a live recording sends the audio clip to Gemini (`diarizeAudioToTurns`), which separates distinct voices and roles into color-coded `Consultant` and `Homeowner` turns and updates the checklist automatically.
 - **Vonage Verify 2FA + SMS Delivery:**
   - `server/vonage.ts`: Full 4-step **Vonage Verify API** 2FA sign-off (`POST /api/2fa/start` -> 6-digit SMS OTP -> `POST /api/2fa/check` -> access granted/denied) plus 1-tap **Vonage SMS** delivery (`POST /api/capture-sms`) for the Homeowner Photo Guide.
+- **ClickHouse Cloud Real-Time AI Agent Observability:** `server/clickhouse.ts` streams every live Gemini analysis, photo quality gate verdict, Gradium Call Mode turn, and Vonage 2FA event asynchronously into a ClickHouse `MergeTree` table (`visitproof_events`) and queries live SQL aggregations (`count()`, `quantile(0.95)(latency_ms)`, photo gate pass/refusal rate, recent traces) inside the **Proof Board** tab (`/api/analytics`).
 - **Proof Board:** Built-in 4-visit benchmark (`eval/proof-board.ts` and `eval/proof-board-summary.json`) comparing the multi-step pipeline against a single plain prompt, including a modified conditional checklist and honest limits.
 
 ## Gemini Model Documentation
