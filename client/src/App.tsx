@@ -1899,26 +1899,16 @@ export default function App() {
                           <h3 className="text-[15px] font-extrabold">Blockers</h3>
                           <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        {photoBlockerCount > 0 && (
                           <button
                             type="button"
-                            onClick={() => setTwoFaOpen(true)}
+                            onClick={openHomeownerLink}
                             className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
                           >
-                            <ShieldCheck className={`w-3.5 h-3.5 ${twoFaVerified ? "text-[#16B368]" : ""}`} />
-                            <span>{twoFaVerified ? "2FA Signed" : "Sign Off (2FA)"}</span>
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Homeowner Link ({photoBlockerCount})</span>
                           </button>
-                          {photoBlockerCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={openHomeownerLink}
-                              className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
-                            >
-                              <Link2 className="w-3.5 h-3.5" />
-                              <span>Homeowner ({photoBlockerCount})</span>
-                            </button>
-                          )}
-                        </div>
+                        )}
                       </div>
 
                       {blockers.length === 0 ? (
@@ -1934,35 +1924,30 @@ export default function App() {
                           </div>
                           {metrics.ready > 0 && (
                             <div className="flex flex-wrap gap-2 justify-center pt-1">
-                              {!twoFaVerified ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setTwoFaOpen(true)}
-                                  className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
-                                >
-                                  <ShieldCheck className="w-4 h-4 text-[#16B368]" />
-                                  <span>Verify Identity &amp; Sign Off (Vonage 2FA)</span>
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={copyHandoffSummary}
-                                    className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                    <span>Copy Handoff Summary</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={exportVisitJson}
-                                    className="h-10 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Export Verified JSON</span>
-                                  </button>
-                                </>
-                              )}
+                              <button
+                                type="button"
+                                onClick={copyHandoffSummary}
+                                className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy Handoff Summary</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={exportVisitJson}
+                                className="h-10 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Export JSON</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTwoFaOpen(true)}
+                                className="h-10 px-3.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <ShieldCheck className={`w-3.5 h-3.5 ${twoFaVerified ? "text-[#16B368]" : ""}`} />
+                                <span>{twoFaVerified ? "2FA Verified" : "Sign Off (2FA)"}</span>
+                              </button>
                             </div>
                           )}
                         </div>
