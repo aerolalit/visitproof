@@ -36,7 +36,7 @@ import {
 import { VisitState, type StoredPhoto } from "./state.ts";
 import { VisitManager } from "./visits.ts";
 import { attachVoiceWebSocket } from "./voice-ws.ts";
-import { sendVonageSms } from "./vonage.ts";
+import { checkVonageVerify, sendVonageSms, startVonageVerify } from "./vonage.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -940,6 +940,30 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
         const sent = await sendVonageSms(body.to, smsText);
         sendJson(res, 200, { ok: true, messageId: sent.messageId, to: sent.to, url: captureUrl });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/2fa/start") {
+        const body = await readJsonBody<{ phone?: string }>(req, MAX_JSON_BYTES);
+        if (!body.phone || typeof body.phone !== "string") {
+          throw new HttpError(400, "Phone number is required");
+        }
+        const started = await startVonageVerify(body.phone, "VisitProof");
+        sendJson(res, 200, { ok: true, requestId: started.requestId, to: started.to });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/2fa/check") {
+        const body = await readJsonBody<{ requestId?: string; code?: string }>(req, MAX_JSON_BYTES);
+        if (!body.requestId || typeof body.requestId !== "string" || !body.code || typeof body.code !== "string") {
+          throw new HttpError(400, "requestId and code are required");
+        }
+        const result = await checkVonageVerify(body.requestId, body.code);
+        sendJson(res, result.verified ? 200 : 403, {
+          ok: result.verified,
+          verified: result.verified,
+          reason: result.reason,
+        });
         return;
       }
 

@@ -217,6 +217,14 @@ export default function App() {
   } | null>(null);
   const [smsPhone, setSmsPhone] = useState("");
   const [smsSending, setSmsSending] = useState(false);
+  const [twoFaOpen, setTwoFaOpen] = useState(false);
+  const [twoFaPhone, setTwoFaPhone] = useState("");
+  const [twoFaReqId, setTwoFaReqId] = useState<string | null>(null);
+  const [twoFaSentTo, setTwoFaSentTo] = useState<string | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState("");
+  const [twoFaBusy, setTwoFaBusy] = useState(false);
+  const [twoFaVerified, setTwoFaVerified] = useState(false);
+  const [twoFaResult, setTwoFaResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PublicPhoto | null>(null);
   const [askOpen, setAskOpen] = useState(false);
@@ -427,6 +435,11 @@ export default function App() {
     setAskOpen(false);
     setAskHistory([]);
     setRecentVoiceTurns(null);
+    setTwoFaOpen(false);
+    setTwoFaReqId(null);
+    setTwoFaCode("");
+    setTwoFaVerified(false);
+    setTwoFaResult(null);
     prevBlockersCountRef.current = null;
     setSelectedItemId(null);
     setSheetOpen(false);
@@ -1198,6 +1211,59 @@ export default function App() {
     }
   };
 
+  const startTwoFa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFaPhone.trim() || twoFaBusy) return;
+    setTwoFaBusy(true);
+    setTwoFaResult(null);
+    try {
+      const res = await fetch("/api/2fa/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: twoFaPhone.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.requestId) {
+        setTwoFaResult({ ok: false, msg: body.error || "Could not send 2FA code" });
+        return;
+      }
+      setTwoFaReqId(body.requestId);
+      setTwoFaSentTo(body.to || twoFaPhone.trim());
+      setTwoFaCode("");
+      showToast(`2FA code sent to ${body.to || twoFaPhone.trim()}`, "ok");
+    } catch {
+      setTwoFaResult({ ok: false, msg: "Network error sending 2FA code" });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
+  const verifyTwoFa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFaReqId || !twoFaCode.trim() || twoFaBusy) return;
+    setTwoFaBusy(true);
+    setTwoFaResult(null);
+    try {
+      const res = await fetch("/api/2fa/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: twoFaReqId, code: twoFaCode.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.verified) {
+        setTwoFaVerified(true);
+        setTwoFaResult({ ok: true, msg: body.reason || "Identity verified via Vonage 2FA." });
+        showToast("2FA Verified! Sign-off unlocked.", "ok");
+      } else {
+        setTwoFaResult({ ok: false, msg: body.reason || body.error || "Access denied: invalid code." });
+      }
+    } catch {
+      setTwoFaResult({ ok: false, msg: "Network error checking code" });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
   const sendHomeownerSms = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!qrModal || !smsPhone.trim() || smsSending) return;
@@ -1428,6 +1494,7 @@ export default function App() {
     if (!data) return;
     const payload = {
       exportedAt: new Date().toISOString(),
+      signedOffWithVonage2FA: twoFaVerified,
       client: data.activeVisit,
       readiness: { ready: metrics.ready, total: metrics.total, pct: metrics.pct, safeToLeave: blockers.length === 0 },
       results: data.results,
@@ -1827,21 +1894,31 @@ export default function App() {
 
                     {/* Blockers (Hero Section — Always Above the Fold on 390px) */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <h3 className="text-[15px] font-extrabold">Blockers</h3>
                           <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
                         </div>
-                        {photoBlockerCount > 0 && (
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={openHomeownerLink}
+                            onClick={() => setTwoFaOpen(true)}
                             className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
                           >
-                            <Link2 className="w-3.5 h-3.5" />
-                            <span>Homeowner Link ({photoBlockerCount})</span>
+                            <ShieldCheck className={`w-3.5 h-3.5 ${twoFaVerified ? "text-[#16B368]" : ""}`} />
+                            <span>{twoFaVerified ? "2FA Signed" : "Sign Off (2FA)"}</span>
                           </button>
-                        )}
+                          {photoBlockerCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={openHomeownerLink}
+                              className="h-9 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition shrink-0"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
+                              <span>Homeowner ({photoBlockerCount})</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {blockers.length === 0 ? (
@@ -1857,22 +1934,35 @@ export default function App() {
                           </div>
                           {metrics.ready > 0 && (
                             <div className="flex flex-wrap gap-2 justify-center pt-1">
-                              <button
-                                type="button"
-                                onClick={copyHandoffSummary}
-                                className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy Handoff Summary</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={exportVisitJson}
-                                className="h-10 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Export JSON</span>
-                              </button>
+                              {!twoFaVerified ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setTwoFaOpen(true)}
+                                  className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                                >
+                                  <ShieldCheck className="w-4 h-4 text-[#16B368]" />
+                                  <span>Verify Identity &amp; Sign Off (Vonage 2FA)</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={copyHandoffSummary}
+                                    className="h-10 px-4 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copy Handoff Summary</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={exportVisitJson}
+                                    className="h-10 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Export Verified JSON</span>
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>
@@ -3162,6 +3252,118 @@ export default function App() {
           <div className="text-xs text-white/80 font-bold text-center">
             {lightboxPhoto.file}
             {!lightboxPhoto.usable && lightboxPhoto.issues.length > 0 ? ` · ${lightboxPhoto.issues.join(", ")}` : ""}
+          </div>
+        </div>
+      )}
+
+      {/* VONAGE 2FA SIGN-OFF MODAL */}
+      {twoFaOpen && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setTwoFaOpen(false); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4"
+        >
+          <div className="w-full max-w-md rounded-t-3xl lg:rounded-3xl bg-white p-5 pb-safe shadow-2xl space-y-4">
+            <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold truncate">Consultant Sign-Off (Vonage 2FA)</h3>
+                <p className="text-xs text-[#6E6D66] mt-0.5">
+                  Verify your identity with a 6-digit SMS code to lock and export {data?.activeVisit?.clientName || "this visit"}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setTwoFaOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {twoFaVerified ? (
+              <div className="space-y-3">
+                <div className="p-4 rounded-2xl bg-[#E9F9F0] border border-[#B6EBD0] text-[#118C53] text-xs font-bold flex items-center gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>Access granted. Identity verified via Vonage 2FA. Handoff &amp; export unlocked.</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { void copyHandoffSummary(); setTwoFaOpen(false); }}
+                    className="flex-1 h-12 rounded-2xl bg-[#141413] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <Copy className="w-4 h-4" />
+                    <span>Copy Handoff</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { exportVisitJson(); setTwoFaOpen(false); }}
+                    className="flex-1 h-12 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
+              </div>
+            ) : !twoFaReqId ? (
+              <form onSubmit={startTwoFa} className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#5C5C57]">Consultant mobile number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={twoFaPhone}
+                    onChange={(e) => setTwoFaPhone(e.target.value)}
+                    placeholder="+49 170 1234567"
+                    className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={twoFaBusy || !twoFaPhone.trim()}
+                  className="w-full h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm disabled:opacity-40"
+                >
+                  {twoFaBusy ? "Sending 6-digit code..." : "Send 2FA Code via Vonage"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={verifyTwoFa} className="space-y-3">
+                <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#5C5C57]">
+                  Code sent via Vonage Verify to <strong className="text-[#141413]">{twoFaSentTo}</strong>.
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#5C5C57]">Enter 6-digit verification code</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm tracking-widest font-extrabold text-center"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={twoFaBusy || twoFaCode.trim().length < 4}
+                    className="flex-1 h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm disabled:opacity-40"
+                  >
+                    {twoFaBusy ? "Verifying..." : "Verify & Unlock"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTwoFaReqId(null); setTwoFaCode(""); setTwoFaResult(null); }}
+                    className="h-12 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold"
+                  >
+                    Resend
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {twoFaResult && !twoFaVerified && (
+              <div className="p-3 rounded-2xl bg-[#FEF0EC] border border-[#FACBC0] text-[#D94326] text-xs font-bold text-center">
+                Access denied: {twoFaResult.msg}
+              </div>
+            )}
           </div>
         </div>
       )}
