@@ -44,7 +44,7 @@ body {
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
-  padding: 12px 16px;
+  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
 }
 
 .capture-header-inner {
@@ -323,4 +323,34 @@ body {
 
 .secondary-btn:active {
   transform: scale(0.98);
+}
+
+.capture-secondary-row {
+  display: flex;
+  gap: 8px;
+}
+
+.capture-secondary-row > * {
+  flex: 1;
+}
+
+.gallery-label {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gallery-label input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.secondary-btn.disabled,
+.secondary-btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
 }

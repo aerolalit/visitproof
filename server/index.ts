@@ -58,6 +58,8 @@ const STATIC_FILES: Record<string, { file: string; contentType: string }> = {
 
 const PUBLIC_WHEN_ADMIN_PATHS = new Set([
   "/healthz",
+  "/manifest.webmanifest",
+  "/sw.js",
   "/capture.html",
   "/capture.js",
   "/capture.css",
@@ -232,7 +234,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
   function checkAdminAuth(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
     if (!adminToken) return true;
-    if (PUBLIC_WHEN_ADMIN_PATHS.has(url.pathname)) return true;
+    if (PUBLIC_WHEN_ADMIN_PATHS.has(url.pathname) || url.pathname.startsWith("/icons/")) return true;
 
     if (url.pathname === "/" && req.method === "GET") {
       const key = url.searchParams.get("key");
@@ -903,6 +905,52 @@ export function createServer(options: ServerOptions = {}): http.Server {
         });
         res.end(bytes);
         return;
+      }
+
+      if (method === "GET" && url.pathname === "/manifest.webmanifest") {
+        const manifestPath = resolve("web-dist/manifest.webmanifest");
+        if (existsSync(manifestPath)) {
+          const content = await readFile(manifestPath);
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            "Content-Type": "application/manifest+json; charset=utf-8",
+            "Cache-Control": "no-cache",
+          });
+          res.end(content);
+          return;
+        }
+      }
+
+      if (method === "GET" && url.pathname === "/sw.js") {
+        const swPath = resolve("web-dist/sw.js");
+        if (existsSync(swPath)) {
+          const content = await readFile(swPath);
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            "Content-Type": "text/javascript; charset=utf-8",
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
+          });
+          res.end(content);
+          return;
+        }
+      }
+
+      if (method === "GET" && url.pathname.startsWith("/icons/")) {
+        const safeName = sanitizeFilename(url.pathname.slice("/icons/".length), "");
+        if (safeName) {
+          const iconPath = join(resolve("web-dist/icons"), safeName);
+          if (existsSync(iconPath)) {
+            const content = await readFile(iconPath);
+            res.writeHead(200, {
+              ...SECURITY_HEADERS,
+              "Content-Type": extname(safeName).toLowerCase() === ".svg" ? "image/svg+xml" : "image/png",
+              "Cache-Control": "public, max-age=86400",
+            });
+            res.end(content);
+            return;
+          }
+        }
       }
 
       if (method === "GET" && url.pathname === "/favicon.ico") {

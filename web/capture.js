@@ -15,7 +15,10 @@ const dom = {
   cameraCta: document.getElementById("cameraCta"),
   cameraCtaText: document.getElementById("cameraCtaText"),
   cameraInput: document.getElementById("cameraInput"),
+  galleryCta: document.getElementById("galleryCta"),
+  galleryInput: document.getElementById("galleryInput"),
   skipBtn: document.getElementById("skipBtn"),
+  reloadBtn: document.getElementById("reloadBtn"),
   previewWrap: document.getElementById("previewWrap"),
   previewImg: document.getElementById("previewImg"),
   statusMsg: document.getElementById("statusMsg"),
@@ -146,13 +149,23 @@ async function loadSlotInfo() {
     initialTotal = pendingSlots.length;
     currentIndex = 0;
     completedCount = 0;
+    dom.reloadBtn.classList.add("hidden");
     renderCurrentStep();
   } catch {
     dom.stepHeading.textContent = "Connection error";
     dom.slotTitle.textContent = "Could not load photo guide";
-    dom.slotDesc.textContent = "Check your internet connection and reload this page.";
+    dom.slotDesc.textContent = "Check your internet connection and tap Retry.";
+    dom.dockWrap.classList.add("hidden");
+    dom.reloadBtn.classList.remove("hidden");
   }
 }
+
+dom.reloadBtn.addEventListener("click", () => {
+  dom.reloadBtn.classList.add("hidden");
+  dom.slotTitle.textContent = "Loading photo checklist...";
+  dom.slotDesc.textContent = "";
+  loadSlotInfo();
+});
 
 dom.skipBtn.addEventListener("click", () => {
   if (pendingSlots.length <= 1) return;
@@ -162,8 +175,7 @@ dom.skipBtn.addEventListener("click", () => {
   renderCurrentStep();
 });
 
-dom.cameraInput.addEventListener("change", async (e) => {
-  const file = e.target.files && e.target.files[0];
+async function handleSelectedFile(file, inputEl) {
   const slot = currentSlot();
   if (!file || !token || !slot) return;
 
@@ -171,7 +183,10 @@ dom.cameraInput.addEventListener("change", async (e) => {
   dom.statusMsg.classList.remove("hidden");
   dom.statusMsg.textContent = "Checking photo quality...";
   dom.cameraInput.disabled = true;
+  dom.galleryInput.disabled = true;
+  dom.skipBtn.disabled = true;
   dom.cameraCta.classList.add("disabled");
+  dom.galleryCta.classList.add("disabled");
 
   try {
     const jpegBlob = await downscaleToJpeg(file, 1600);
@@ -203,6 +218,9 @@ dom.cameraInput.addEventListener("change", async (e) => {
         pendingSlots = pendingSlots.filter((s) => !(s.itemId === slot.itemId && s.partId === slot.partId));
       }
       currentIndex = 0;
+      if (pendingSlots.length > 0) {
+        dom.previewWrap.classList.add("hidden");
+      }
       renderCurrentStep();
       showResult(true, reason);
     } else {
@@ -212,9 +230,22 @@ dom.cameraInput.addEventListener("change", async (e) => {
     showResult(false, err && err.message ? err.message : "Upload failed. Please try again.");
   } finally {
     dom.cameraInput.disabled = false;
+    dom.galleryInput.disabled = false;
+    dom.skipBtn.disabled = false;
     dom.cameraCta.classList.remove("disabled");
-    e.target.value = "";
+    dom.galleryCta.classList.remove("disabled");
+    if (inputEl) inputEl.value = "";
   }
+}
+
+dom.cameraInput.addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  void handleSelectedFile(file, e.target);
+});
+
+dom.galleryInput.addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  void handleSelectedFile(file, e.target);
 });
 
 loadSlotInfo();

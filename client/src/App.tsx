@@ -9,14 +9,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   Flag,
   Home,
+  Images,
   Link2,
   Mic,
   Paperclip,
   Play,
   Plus,
   Send,
+  Share2,
   Shield,
   ShieldCheck,
   Square,
@@ -183,7 +186,11 @@ export default function App() {
   const [liveTranscript, setLiveTranscript] = useState("");
   const [transcribing, setTranscribing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: "ok" | "warn" } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
+  const [iosHintDismissed, setIosHintDismissed] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [cameraFlash, setCameraFlash] = useState(false);
 
   // Modals
   const [newVisitOpen, setNewVisitOpen] = useState(false);
@@ -208,8 +215,10 @@ export default function App() {
   const [askOpen, setAskOpen] = useState(false);
   const [askRecording, setAskRecording] = useState(false);
   const [askBusy, setAskBusy] = useState(false);
+  const [askPendingQuestion, setAskPendingQuestion] = useState<string | null>(null);
   const [askInput, setAskInput] = useState("");
   const [askHistory, setAskHistory] = useState<{ id: string; question: string; answer: string; audioBase64?: string | null }[]>([]);
+  const askScrollRef = useRef<HTMLDivElement | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [burstShots, setBurstShots] = useState<{ id: string; preview: string; status: "uploading" | "ok" | "flagged"; note?: string }[]>([]);
@@ -246,11 +255,52 @@ export default function App() {
     chunks: Float32Array[];
   } | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((msg: string, tone?: "ok" | "warn") => {
+    const inferred: "ok" | "warn" =
+      tone ??
+      (/fail|error|denied|could not|add photos|cancelled|not supported|expired/i.test(msg) ? "warn" : "ok");
+    setToast({ msg, tone: inferred });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const isIosInstallHint = useMemo(() => {
+    if (typeof navigator === "undefined" || typeof window === "undefined") return false;
+    const ua = navigator.userAgent || "";
+    const isIos = /iPad|iPhone|iPod/.test(ua);
+    const isStandalone =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      Boolean((navigator as unknown as { standalone?: boolean }).standalone);
+    return isIos && !isStandalone;
+  }, []);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      showToast("VisitProof installed", "ok");
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, [showToast]);
+
+  const triggerInstallPwa = async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === "accepted") {
+        setInstallPrompt(null);
+      }
+    } catch { /* ignore */ }
+  };
 
   const fetchVisits = useCallback(async () => {
     try {
@@ -312,25 +362,6 @@ export default function App() {
     }, 500);
     return () => window.clearInterval(id);
   }, [recording]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (lightboxPhoto) setLightboxPhoto(null);
-      else if (askOpen) setAskOpen(false);
-      else if (qrModal) setQrModal(null);
-      else if (naModal) setNaModal(null);
-      else if (uploadOpen) setUploadOpen(false);
-      else if (newVisitOpen) setNewVisitOpen(false);
-      else if (sourcesOpen) setSourcesOpen(null);
-      else if (sheetOpen) {
-        setSheetOpen(false);
-        setSelectedItemId(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxPhoto, askOpen, qrModal, naModal, uploadOpen, newVisitOpen, sourcesOpen, sheetOpen]);
 
   const maps = useMemo(() => {
     const itemById = new Map((data?.items ?? []).map((it) => [it.id, it]));
@@ -583,6 +614,11 @@ export default function App() {
   const captureVideoFrame = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
+    setCameraFlash(true);
+    window.setTimeout(() => setCameraFlash(false), 120);
+    try {
+      navigator.vibrate?.(15);
+    } catch { /* ignore */ }
     const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -648,18 +684,19 @@ export default function App() {
     [stopSpeaking]
   );
 
-  const sendAskPayload = async (init: RequestInit) => {
+  const sendAskPayload = async (init: RequestInit, optimisticQuestion?: string) => {
     setAskBusy(true);
+    setAskPendingQuestion(optimisticQuestion ?? "Voice question...");
     try {
       const res = await fetch("/api/voice/ask", init);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(body.error || "Could not answer question");
+        showToast(body.error || "Could not answer question", "warn");
         return;
       }
       const turn = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        question: String(body.question || ""),
+        question: String(body.question || optimisticQuestion || ""),
         answer: String(body.answer || ""),
         audioBase64: typeof body.audioBase64 === "string" ? body.audioBase64 : null,
       };
@@ -668,8 +705,9 @@ export default function App() {
         void playBase64Wav(turn.audioBase64);
       }
     } catch {
-      showToast("Network error contacting copilot");
+      showToast("Network error contacting copilot", "warn");
     } finally {
+      setAskPendingQuestion(null);
       setAskBusy(false);
     }
   };
@@ -678,11 +716,14 @@ export default function App() {
     const clean = q.trim();
     if (!clean || askBusy) return;
     setAskInput("");
-    await sendAskPayload({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: clean }),
-    });
+    await sendAskPayload(
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: clean }),
+      },
+      clean
+    );
   };
 
   const stopAskRecorder = async () => {
@@ -739,10 +780,53 @@ export default function App() {
     }
   };
 
-  const closeAskSheet = () => {
+  const closeAskSheet = useCallback(() => {
     void stopAskRecorder();
     stopSpeaking();
     setAskOpen(false);
+  }, [stopSpeaking]);
+
+  useEffect(() => {
+    if (askOpen && askScrollRef.current) {
+      askScrollRef.current.scrollTop = askScrollRef.current.scrollHeight;
+    }
+  }, [askOpen, askHistory.length, askBusy, askPendingQuestion]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (cameraOpen) stopCamera();
+      else if (lightboxPhoto) setLightboxPhoto(null);
+      else if (askOpen) closeAskSheet();
+      else if (qrModal) setQrModal(null);
+      else if (naModal) setNaModal(null);
+      else if (uploadOpen) setUploadOpen(false);
+      else if (newVisitOpen) setNewVisitOpen(false);
+      else if (sourcesOpen) setSourcesOpen(null);
+      else if (sheetOpen) {
+        setSheetOpen(false);
+        setSelectedItemId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cameraOpen, stopCamera, lightboxPhoto, askOpen, closeAskSheet, qrModal, naModal, uploadOpen, newVisitOpen, sourcesOpen, sheetOpen]);
+
+  const shareQrUrl = async () => {
+    if (!qrModal?.url) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: qrModal.title,
+          text: qrModal.subtitle || "Please upload the required site visit photos using this link.",
+          url: qrModal.url,
+        });
+        return;
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+      }
+    }
+    await copyQrUrl();
   };
 
   const speakBlockers = async () => {
@@ -1027,12 +1111,13 @@ export default function App() {
   };
 
   const uploadTranscript = async (file: File) => {
+    setUploadingFiles(true);
     try {
       const text = await file.text();
       const res = await fetch("/api/transcript", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        showToast((body && body.error) || "Transcript upload failed");
+        showToast((body && body.error) || "Transcript upload failed", "warn");
         return;
       }
       if (body && body.items) {
@@ -1042,31 +1127,38 @@ export default function App() {
         await fetchState();
       }
       fetchVisits();
-      showToast("Transcript uploaded");
+      showToast("Transcript uploaded", "ok");
     } catch {
-      showToast("Could not upload transcript");
+      showToast("Could not upload transcript", "warn");
+    } finally {
+      setUploadingFiles(false);
     }
   };
 
   const uploadPhotos = async (files: File[]) => {
+    setUploadingFiles(true);
     let n = 0;
-    for (const file of files) {
-      try {
-        const bytes = await file.arrayBuffer();
-        const res = await fetch("/api/photos", {
-          method: "POST",
-          headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
-          body: bytes,
-        });
-        if (res.ok) n++;
-      } catch { /* ignore individual file error */ }
-    }
-    if (n > 0) {
-      showToast(`Uploaded ${n} photo${n === 1 ? "" : "s"}`);
-      await fetchState();
-      fetchVisits();
-    } else {
-      showToast("Could not upload photo (use JPEG or PNG)");
+    try {
+      for (const file of files) {
+        try {
+          const bytes = await file.arrayBuffer();
+          const res = await fetch("/api/photos", {
+            method: "POST",
+            headers: { "Content-Type": file.type || "application/octet-stream", "x-filename": file.name },
+            body: bytes,
+          });
+          if (res.ok) n++;
+        } catch { /* ignore individual file error */ }
+      }
+      if (n > 0) {
+        showToast(`Uploaded ${n} photo${n === 1 ? "" : "s"}`, "ok");
+        await fetchState();
+        fetchVisits();
+      } else {
+        showToast("Could not upload photo (use JPEG or PNG)", "warn");
+      }
+    } finally {
+      setUploadingFiles(false);
     }
   };
 
@@ -1136,22 +1228,42 @@ export default function App() {
       {/* SCREEN 1: VISITS LIST (1A) */}
       {screen === "visits" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-4 py-3 flex items-center justify-between">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-4 py-3 pt-safe flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">VisitProof Copilot</div>
               <h1 className="text-xl font-extrabold tracking-tight leading-tight">Site Visits</h1>
             </div>
-            <button
-              type="button"
-              onClick={() => { setScreen("visit"); setActiveTab("proof"); }}
-              className="h-10 px-3.5 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
-            >
-              <BarChart3 className="w-4 h-4" />
-              <span>Proof Board</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              {installPrompt && (
+                <button
+                  type="button"
+                  onClick={triggerInstallPwa}
+                  className="h-10 px-3 rounded-xl bg-[#141413] text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Install</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setScreen("visit"); setActiveTab("proof"); }}
+                className="h-10 px-3.5 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span>Proof Board</span>
+              </button>
+            </div>
           </header>
 
           <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-28 space-y-3">
+            {isIosInstallHint && !iosHintDismissed && (
+              <div className="px-3.5 py-2.5 rounded-2xl bg-white border border-[#E4E4DF] flex items-center justify-between gap-2 text-xs text-[#5C5C57]">
+                <span>Install VisitProof on iPhone: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</span>
+                <button type="button" onClick={() => setIosHintDismissed(true)} aria-label="Dismiss install hint" className="w-7 h-7 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
               {(["ALL", "BLOCKED", "SAFE"] as const).map((key) => (
                 <button
@@ -1168,7 +1280,19 @@ export default function App() {
             </div>
 
             <div className="space-y-3">
-              {filteredVisits.map((v) => {
+              {filteredVisits.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-white border border-[#E4E4DF] text-center space-y-2">
+                  <div className="text-sm font-bold text-[#141413]">No visits match this filter</div>
+                  <button
+                    type="button"
+                    onClick={() => setVisitsFilter("ALL")}
+                    className="h-9 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold text-[#141413]"
+                  >
+                    Show all visits
+                  </button>
+                </div>
+              ) : (
+                filteredVisits.map((v) => {
                 const started = isVisitStarted(v);
                 const isGreen = started && v.blockersCount === 0;
                 return (
@@ -1202,7 +1326,7 @@ export default function App() {
                     </div>
                   </button>
                 );
-              })}
+              }))}
             </div>
 
             <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D5D4CC] flex flex-wrap items-center justify-between gap-3">
@@ -1240,12 +1364,18 @@ export default function App() {
       {/* SCREEN 2: ACTIVE CLIENT VISIT (Compact 2A + Big Touch Chrome) */}
       {screen === "visit" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-3 py-2.5 flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-3 py-2.5 pt-safe flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 aria-label="Back to visits"
-                onClick={() => { setSheetOpen(false); setScreen("visits"); }}
+                onClick={() => {
+                  void cleanupRecorder();
+                  void stopAskRecorder();
+                  stopSpeaking();
+                  setSheetOpen(false);
+                  setScreen("visits");
+                }}
                 className="w-11 h-11 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
               >
                 <ChevronLeft className="w-5 h-5" />
@@ -1260,6 +1390,20 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSourcesOpen("photos")}
+                aria-label="View visit sources"
+                title="Visit sources"
+                className="relative w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition"
+              >
+                <Images className="w-5 h-5" />
+                {((data?.photos.length ?? 0) + (data?.segments.length ?? 0)) > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#141413] text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                    {(data?.photos.length ?? 0) + (data?.segments.length ?? 0)}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setAskOpen(true)}
@@ -1569,7 +1713,19 @@ export default function App() {
                     </div>
 
                     <div className="space-y-2.5">
-                      {checklistBlocks.blocks.map((blk) => {
+                      {checklistBlocks.blocks.length === 0 ? (
+                        <div className="py-8 text-center space-y-2">
+                          <div className="text-sm font-bold text-[#6E6D66]">No checklist items in this filter.</div>
+                          <button
+                            type="button"
+                            onClick={() => setChecklistFilter("ALL")}
+                            className="h-9 px-4 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold text-[#141413]"
+                          >
+                            Show all items
+                          </button>
+                        </div>
+                      ) : (
+                        checklistBlocks.blocks.map((blk) => {
                         const isOpen = openBlocks[blk.key] ?? (blk.ready < blk.total || checklistFilter !== "ALL");
                         return (
                           <div key={blk.key} className="rounded-2xl border border-[#E4E4DF] overflow-hidden bg-[#F6F6F4]">
@@ -1612,7 +1768,7 @@ export default function App() {
                             )}
                           </div>
                         );
-                      })}
+                      }))}
                     </div>
                   </section>
                 )}
@@ -1842,7 +1998,7 @@ export default function App() {
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
                                 placeholder="Enter answer..."
-                                className="w-full rounded-xl border border-[#D5D4CC] p-3 text-sm"
+                                className="w-full rounded-xl border border-[#D5D4CC] p-3 text-base sm:text-sm"
                               />
                               <div className="flex gap-2">
                                 <button
@@ -1993,11 +2149,11 @@ export default function App() {
             </div>
             <div className="space-y-1">
               <label className="text-xs font-bold text-[#5C5C57]">Client or Property Name</label>
-              <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} required placeholder="e.g. Weber House, Hauptstr. 12" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-sm" />
+              <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} required placeholder="e.g. Weber House, Hauptstr. 12" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm" />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-bold text-[#5C5C57]">Project Scope</label>
-              <input value={newClientSub} onChange={(e) => setNewClientSub(e.target.value)} placeholder="e.g. Oil boiler to Heat pump" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-sm" />
+              <input value={newClientSub} onChange={(e) => setNewClientSub(e.target.value)} placeholder="e.g. Oil boiler to Heat pump" className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm" />
             </div>
             <button type="submit" className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Create &amp; Open Visit</button>
           </form>
@@ -2015,14 +2171,16 @@ export default function App() {
               <h3 className="text-base font-extrabold">Import Visit Files</h3>
               <button type="button" onClick={() => setUploadOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
-            <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold">
-              {data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} transcript segments loaded
+            <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold flex items-center justify-between">
+              <span>{data?.photos.length ?? 0} photos · {data?.segments.length ?? 0} transcript segments loaded</span>
+              {uploadingFiles && <span className="text-[#ED543C] animate-pulse">Uploading...</span>}
             </div>
-            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
+            <label className={`relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer ${uploadingFiles ? "opacity-50 pointer-events-none" : ""}`}>
               <span>Import transcript (.json)</span>
               <input
                 type="file"
                 accept=".json,application/json"
+                disabled={uploadingFiles}
                 className="absolute inset-0 opacity-0 cursor-pointer"
                 onChange={(e) => {
                   const input = e.currentTarget;
@@ -2031,12 +2189,13 @@ export default function App() {
                 }}
               />
             </label>
-            <label className="relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer">
-              <span>Import photos (JPEG / PNG)</span>
+            <label className={`relative overflow-hidden w-full h-12 rounded-xl border border-[#D5D4CC] bg-white font-bold text-sm flex items-center justify-center cursor-pointer ${uploadingFiles ? "opacity-50 pointer-events-none" : ""}`}>
+              <span>{uploadingFiles ? "Uploading photos..." : "Import photos (JPEG / PNG)"}</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/*"
                 multiple
+                disabled={uploadingFiles}
                 className="absolute inset-0 opacity-0 cursor-pointer"
                 onChange={(e) => {
                   const input = e.currentTarget;
@@ -2045,7 +2204,7 @@ export default function App() {
                 }}
               />
             </label>
-            <button type="button" onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Analyze visit now</button>
+            <button type="button" disabled={uploadingFiles} onClick={() => { setUploadOpen(false); runAnalyze(false); }} className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm disabled:opacity-40">Analyze visit now</button>
           </div>
         </div>
       )}
@@ -2100,14 +2259,24 @@ export default function App() {
                     )}
                   </div>
                   {qrModal.url && (
-                    <button
-                      type="button"
-                      onClick={copyQrUrl}
-                      className="w-full h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
-                    >
-                      {qrModal.copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{qrModal.copied ? "Copied link" : "Copy link for homeowner"}</span>
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={shareQrUrl}
+                        className="flex-1 h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        <span>Share link</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={copyQrUrl}
+                        className="h-12 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                      >
+                        {qrModal.copied ? <Check className="w-4 h-4 text-[#118C53]" /> : <Copy className="w-4 h-4" />}
+                        <span>{qrModal.copied ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )
@@ -2175,7 +2344,7 @@ export default function App() {
               value={naReason}
               onChange={(e) => setNaReason(e.target.value)}
               placeholder="Why does this item not apply?"
-              className="w-full rounded-xl border border-[#D5D4CC] p-3 text-sm"
+              className="w-full rounded-xl border border-[#D5D4CC] p-3 text-base sm:text-sm"
             />
             <button type="submit" className="w-full h-12 rounded-xl bg-[#141413] text-white font-extrabold text-sm">Save as N/A</button>
           </form>
@@ -2185,7 +2354,7 @@ export default function App() {
       {/* MULTI-SHOT LIVE CAMERA OVERLAY */}
       {cameraOpen && (
         <div className="fixed inset-0 z-[55] bg-[#141413] text-white flex flex-col">
-          <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-white/10">
+          <div className="px-4 py-3 pt-safe flex items-center justify-between gap-2 border-b border-white/10">
             <div className="min-w-0">
               <div className="text-sm font-extrabold">Multi-Shot Site Camera</div>
               <div className="text-xs text-white/65 tabular-nums">
@@ -2198,6 +2367,7 @@ export default function App() {
           </div>
 
           <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
+            {cameraFlash && <div className="absolute inset-0 z-20 bg-white/80 pointer-events-none" />}
             {cameraError ? (
               <div className="p-6 text-center space-y-4 max-w-xs">
                 <div className="text-sm text-white/85">{cameraError}</div>
@@ -2371,8 +2541,8 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {askHistory.length === 0 ? (
+            <div ref={askScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
+              {askHistory.length === 0 && !askPendingQuestion ? (
                 <div className="space-y-3 py-2">
                   <p className="text-xs text-[#6E6D66]">
                     Tap the mic and ask anything about this visit, or try a quick question:
@@ -2396,31 +2566,38 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                askHistory.map((turn) => (
-                  <div key={turn.id} className="space-y-2">
-                    <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold">
-                      {turn.question}
+                <>
+                  {askHistory.map((turn) => (
+                    <div key={turn.id} className="space-y-2">
+                      <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold">
+                        {turn.question}
+                      </div>
+                      <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
+                        <p className="leading-relaxed">{turn.answer}</p>
+                        {turn.audioBase64 && (
+                          <button
+                            type="button"
+                            onClick={() => void playBase64Wav(turn.audioBase64!)}
+                            className="h-8 px-2.5 rounded-lg bg-white border border-[#E4E4DF] text-[11px] font-bold text-[#141413] inline-flex items-center gap-1.5"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>Replay voice</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="mr-6 p-3.5 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#141413] space-y-2">
-                      <p className="leading-relaxed">{turn.answer}</p>
-                      {turn.audioBase64 && (
-                        <button
-                          type="button"
-                          onClick={() => void playBase64Wav(turn.audioBase64!)}
-                          className="h-8 px-2.5 rounded-lg bg-white border border-[#E4E4DF] text-[11px] font-bold text-[#141413] inline-flex items-center gap-1.5"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                          <span>Replay voice</span>
-                        </button>
-                      )}
+                  ))}
+                  {askPendingQuestion && (
+                    <div className="space-y-2">
+                      <div className="ml-8 p-3 rounded-2xl rounded-tr-sm bg-[#141413] text-white text-xs font-semibold opacity-85">
+                        {askPendingQuestion}
+                      </div>
+                      <div className="mr-6 p-3 rounded-2xl rounded-tl-sm bg-[#F6F6F4] border border-[#E4E4DF] text-xs font-bold text-[#6E6D66] animate-pulse">
+                        Checking visit evidence...
+                      </div>
                     </div>
-                  </div>
-                ))
-              )}
-              {askBusy && (
-                <div className="text-xs font-bold text-[#6E6D66] animate-pulse">
-                  Listening &amp; checking visit evidence...
-                </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -2451,7 +2628,7 @@ export default function App() {
                   onChange={(e) => setAskInput(e.target.value)}
                   disabled={askBusy || askRecording}
                   placeholder="Or type a question..."
-                  className="flex-1 h-11 rounded-xl border border-[#D5D4CC] bg-white px-3 text-xs font-medium"
+                  className="flex-1 h-11 rounded-xl border border-[#D5D4CC] bg-white px-3 text-base sm:text-sm font-medium"
                 />
                 <button
                   type="submit"
@@ -2497,8 +2674,12 @@ export default function App() {
       {/* TOAST */}
       {toast && (
         <div className="fixed bottom-36 lg:bottom-20 left-1/2 -translate-x-1/2 z-[60] bg-[#141413] text-white px-4 py-2.5 rounded-full text-xs font-bold shadow-xl flex items-center gap-2 max-w-[90vw]">
-          <AlertTriangle className="w-3.5 h-3.5 text-[#E8C58E] shrink-0" />
-          <span className="truncate">{toast}</span>
+          {toast.tone === "ok" ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#16B368] shrink-0" />
+          ) : (
+            <AlertTriangle className="w-3.5 h-3.5 text-[#E8C58E] shrink-0" />
+          )}
+          <span className="truncate">{toast.msg}</span>
         </div>
       )}
     </div>
