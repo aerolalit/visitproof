@@ -3,6 +3,7 @@
 **"Can I leave?"** Site visit copilot for solar and heat pump installers (Big Berlin Hack 2026, Reonic track).
 
 **Live PWA demo (Google Cloud Run, `europe-west3`):** https://visitproof-728129504519.europe-west3.run.app
+**2-Minute Demo Video:** [docs/visitproof-demo-2min.mp4](docs/visitproof-demo-2min.mp4) | **Pitch Deck (PDF):** [docs/visitproof-pitch-deck.pdf](docs/visitproof-pitch-deck.pdf)
 
 Open the live URL to explore **3 pre-seeded German house visits** immediately with zero uploads:
 - **Mueller House** (`Not yet: 1 blocker`): realistic oil boiler, open meter cabinet, and roof photos, 9 transcript turns, verbatim quotes, photo bounding boxes, and 2 risk flags.
@@ -134,6 +135,7 @@ Open `http://localhost:8787` in a browser.
 
 ## Docs
 
+- [2-Minute Demo Video (MP4)](docs/visitproof-demo-2min.mp4)
 - [Pitch Deck (PDF)](docs/visitproof-pitch-deck.pdf) ([HTML](docs/visitproof-pitch-deck.html))
 - [Architecture & Engineering Decisions (ADRs)](docs/ARCHITECTURE.md)
 - [5-Minute Demo Script](docs/demo-script.md)
