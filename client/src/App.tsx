@@ -1623,12 +1623,13 @@ export default function App() {
       {/* SCREEN 1: VISITS LIST (1A) */}
       {screen === "visits" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-4 py-3 pt-safe flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-4 lg:px-6 py-3 pt-safe">
+            <div className="max-w-6xl mx-auto w-full flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">VisitProof Copilot</div>
               <h1 className="text-xl font-extrabold tracking-tight leading-tight">Site Visits</h1>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 lg:gap-2">
               {installPrompt && (
                 <button
                   type="button"
@@ -1647,10 +1648,19 @@ export default function App() {
                 <BarChart3 className="w-4 h-4" />
                 <span>Proof Board</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setNewVisitOpen(true)}
+                className="hidden lg:inline-flex h-10 px-4 rounded-xl bg-[#141413] hover:bg-[#262624] text-white text-xs font-extrabold items-center gap-1.5 active:scale-95 transition"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Site Visit</span>
+              </button>
+            </div>
             </div>
           </header>
 
-          <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-28 space-y-3">
+          <main className="flex-1 max-w-6xl w-full mx-auto px-4 lg:px-6 pt-4 lg:pt-8 pb-28 lg:pb-12 space-y-3 lg:space-y-5">
             {isIosInstallHint && !iosHintDismissed && (
               <div className="px-3.5 py-2.5 rounded-2xl bg-white border border-[#E4E4DF] flex items-center justify-between gap-2 text-xs text-[#5C5C57]">
                 <span>Install VisitProof on iPhone: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</span>
@@ -1680,9 +1690,9 @@ export default function App() {
               </div>
             )}
 
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4">
               {filteredVisits.length === 0 ? (
-                <div className="p-6 rounded-2xl bg-white border border-[#E4E4DF] text-center space-y-2">
+                <div className="col-span-full p-6 rounded-2xl bg-white border border-[#E4E4DF] text-center space-y-2">
                   <div className="text-sm font-bold text-[#141413]">No visits match this filter</div>
                   <button
                     type="button"
@@ -1753,7 +1763,7 @@ export default function App() {
             </div>
           </main>
 
-          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-[#E4E4DF] p-3 pb-safe">
+          <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-[#E4E4DF] p-3 pb-safe">
             <div className="max-w-2xl mx-auto">
               <button
                 type="button"
@@ -1771,7 +1781,8 @@ export default function App() {
       {/* SCREEN 2: ACTIVE CLIENT VISIT (Compact 2A + Big Touch Chrome) */}
       {screen === "visit" && (
         <div className="min-h-screen flex flex-col">
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-3 py-2.5 pt-safe flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E4E4DF] px-3 lg:px-6 py-2.5 pt-safe">
+            <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -1798,17 +1809,18 @@ export default function App() {
               </div>
             </div>
             {activeTab !== "proof" && (
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setSourcesOpen("photos")}
                   aria-label="View visit sources"
                   title="Visit sources"
-                  className="relative w-11 h-11 rounded-xl bg-[#F6F6F4] text-[#141413] border border-[#E4E4DF] flex items-center justify-center shrink-0 active:scale-95 transition"
+                  className="relative w-11 lg:w-auto lg:px-3.5 h-11 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] text-[#141413] border border-[#E4E4DF] flex items-center justify-center gap-1.5 shrink-0 active:scale-95 transition text-xs font-bold"
                 >
-                  <Images className="w-5 h-5" />
+                  <Images className="w-4 h-4 lg:w-4 lg:h-4" />
+                  <span className="hidden lg:inline">Sources</span>
                   {((data?.photos.length ?? 0) + (data?.segments.length ?? 0)) > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#141413] text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1 -right-1 lg:static min-w-[18px] h-[18px] px-1 rounded-full bg-[#141413] text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
                       {(data?.photos.length ?? 0) + (data?.segments.length ?? 0)}
                     </span>
                   )}
@@ -1817,17 +1829,20 @@ export default function App() {
                   type="button"
                   onClick={() => setAskOpen(true)}
                   aria-label="Ask VisitProof voice copilot"
-                  className="h-11 px-3.5 rounded-xl bg-[#141413] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                  className="h-11 px-3.5 lg:px-4 rounded-xl bg-[#141413] hover:bg-[#262624] text-white text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
                 >
                   <AudioLines className="w-4 h-4" />
-                  <span>Ask</span>
+                  <span className="lg:hidden">Ask</span>
+                  <span className="hidden lg:inline">Ask VisitProof</span>
                 </button>
               </div>
             )}
+            </div>
           </header>
 
           {(analyzing || data?.running) && (
             <div className="sticky top-[64px] z-20 bg-[#EFEFEA] border-b border-[#E4E4DF] px-4 py-2 text-xs font-bold text-[#141413]">
+              <div className="max-w-7xl mx-auto">
               <div className="flex justify-between mb-1.5 tabular-nums">
                 <span>{progress.photosTotal > 0 ? `Photos ${progress.photosDone}/${progress.photosTotal} · ` : ""}{progress.transcriptDone ? "Transcript done" : "Analyzing visit..."}</span>
                 <span>{elapsedSec}s</span>
@@ -1835,10 +1850,11 @@ export default function App() {
               <div className="h-1.5 rounded-full bg-[#D5D4CC] overflow-hidden">
                 <div className="h-full bg-[#141413] rounded-full transition-all duration-300" style={{ width: `${progressPct}%` }} />
               </div>
+              </div>
             </div>
           )}
 
-          <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 pt-3.5 pb-40 lg:pb-24">
+          <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 lg:px-6 pt-3.5 lg:pt-5 pb-40 lg:pb-28">
             {/* Desktop Tabs */}
             <nav className="hidden lg:inline-flex bg-[#EFEFEA] p-1 rounded-2xl gap-1 mb-4 border border-[#E4E4DF]">
               {([
@@ -2619,8 +2635,12 @@ export default function App() {
             </div>
           </main>
 
-          {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME */}
-          <div className="fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe">
+          {/* CALM, BIG TOUCH-FRIENDLY BOTTOM CHROME (FLOATING PILL ON DESKTOP) */}
+          <div className={`fixed bottom-0 inset-x-0 z-30 bg-white/97 backdrop-blur border-t border-[#E4E4DF] shadow-[0_-4px_20px_rgba(20,20,19,0.06)] pb-safe ${
+            activeTab === "proof"
+              ? "lg:hidden"
+              : "lg:bottom-5 lg:inset-x-auto lg:left-1/2 lg:-translate-x-1/2 lg:w-auto lg:min-w-[560px] lg:rounded-2xl lg:border lg:border-[#E4E4DF] lg:shadow-xl lg:shadow-black/10 lg:pb-0 lg:overflow-hidden"
+          }`}>
             {(recording || transcribing) && (
               <div className="bg-[#141413] text-white px-3.5 py-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -2663,11 +2683,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={openMultiCamera}
-                  className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition"
+                  className="w-[50px] lg:w-auto lg:px-3.5 h-[50px] lg:h-11 rounded-2xl lg:rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer active:scale-95 transition text-xs font-bold"
                   title="Multi-shot site camera"
                   aria-label="Multi-shot site camera"
                 >
-                  <Camera className="w-5 h-5" />
+                  <Camera className="w-5 h-5 lg:w-4 lg:h-4" />
+                  <span className="hidden lg:inline">Photo</span>
                 </button>
                 <button
                   type="button"
@@ -2675,29 +2696,31 @@ export default function App() {
                   onClick={toggleVoiceNote}
                   title="Record conversation"
                   aria-label={recording ? "Stop and apply voice note" : "Record voice note"}
-                  className={`w-[50px] h-[50px] rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition disabled:opacity-50 ${
-                    recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] border-[#E4E4DF] text-[#141413]"
+                  className={`w-[50px] lg:w-auto lg:px-3.5 h-[50px] lg:h-11 rounded-2xl lg:rounded-xl border flex items-center justify-center gap-1.5 shrink-0 active:scale-95 transition disabled:opacity-50 text-xs font-bold ${
+                    recording ? "bg-[#ED543C] border-[#ED543C] text-white ring-4 ring-[#ED543C]/25" : "bg-[#F6F6F4] hover:bg-[#EFEFEA] border-[#E4E4DF] text-[#141413]"
                   }`}
                 >
-                  {recording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                  {recording ? <Square className="w-5 h-5 lg:w-4 lg:h-4" /> : <Mic className="w-5 h-5 lg:w-4 lg:h-4" />}
+                  <span className="hidden lg:inline">{recording ? "Stop" : "Voice"}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setUploadOpen(true)}
                   title="Import files"
                   aria-label="Import visit files"
-                  className="w-[50px] h-[50px] rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] flex items-center justify-center shrink-0 active:scale-95 transition"
+                  className="w-[50px] lg:w-auto lg:px-3.5 h-[50px] lg:h-11 rounded-2xl lg:rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-[#141413] flex items-center justify-center gap-1.5 shrink-0 active:scale-95 transition text-xs font-bold"
                 >
-                  <Paperclip className="w-5 h-5" />
+                  <Paperclip className="w-5 h-5 lg:w-4 lg:h-4" />
+                  <span className="hidden lg:inline">Import</span>
                 </button>
                 <button
                   type="button"
                   disabled={analyzing}
                   aria-label="Analyze visit"
                   onClick={() => runAnalyze(false)}
-                  className="flex-1 h-[50px] rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+                  className="flex-1 lg:min-w-[170px] h-[50px] lg:h-11 rounded-2xl lg:rounded-xl bg-[#141413] hover:bg-[#262624] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
                 >
-                  <ShieldCheck className="w-5 h-5" />
+                  <ShieldCheck className="w-5 h-5 lg:w-4 lg:h-4" />
                   <span>{analyzing ? "Checking..." : "Check Visit"}</span>
                 </button>
               </div>
