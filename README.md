@@ -134,6 +134,7 @@ Open `http://localhost:8787` in a browser.
 
 ## Docs
 
+- [Pitch Deck (PDF)](docs/visitproof-pitch-deck.pdf) ([HTML](docs/visitproof-pitch-deck.html))
 - [Architecture & Engineering Decisions (ADRs)](docs/ARCHITECTURE.md)
 - [5-Minute Demo Script](docs/demo-script.md)
 - [7-Slide Pitch Deck Outline](docs/slides-outline.md)
