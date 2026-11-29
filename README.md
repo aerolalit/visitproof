@@ -26,6 +26,19 @@ VisitProof takes unsorted site-visit photos and live voice/transcript notes, fil
 - **ClickHouse Cloud Real-Time AI Agent Observability:** `server/clickhouse.ts` streams every live Gemini analysis, photo quality gate verdict, Gradium Call Mode turn, and Vonage 2FA event asynchronously into a ClickHouse `MergeTree` table (`visitproof_events`) and queries live SQL aggregations (`count()`, `quantile(0.95)(latency_ms)`, photo gate pass/refusal rate, recent traces) inside the **Proof Board** tab (`/api/analytics`).
 - **Proof Board:** Built-in 4-visit benchmark (`eval/proof-board.ts` and `eval/proof-board-summary.json`) comparing the multi-step pipeline against a single plain prompt, including a modified conditional checklist and honest limits.
 
+## Side-Challenge Technical Specifications
+
+Full engineering rationale and Architecture Decision Records (ADRs) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+| Track / Sponsor | Live Tech Spec | Implementation & Tests |
+|---|---|---|
+| **Reonic (Main Track)** | Reonic JSON checklist loader + `conditionalAction` visibility, parallel transcript & photo extraction, bounding boxes, live photo quality gate, owner-grouped blockers, 4-visit Proof Board (`69/69` choices, `47/47` traps, `0` code changes on Visit 4) | [`server/checklist.ts`](server/checklist.ts), [`server/transcript.ts`](server/transcript.ts), [`server/photos.ts`](server/photos.ts), [`server/reconcile.ts`](server/reconcile.ts), [`server/gate.ts`](server/gate.ts), [`eval/proof-board.ts`](eval/proof-board.ts) |
+| **Google DeepMind (Gemini)** | `gemini-3.8-flash` live across 6 multimodal paths (text, vision bounding boxes, photo quality gate, audio diarization, voice Q&A + live updates, spoken briefing) with strict `responseSchema` | [`server/gemini.ts`](server/gemini.ts), [`server/transcript.ts`](server/transcript.ts), [`server/photos.ts`](server/photos.ts), [`server/gradium.ts`](server/gradium.ts) |
+| **Google Cloud Run** | Non-root `node:22-slim` container, `/healthz`, SSE progress streaming, 3 pre-seeded German house scenarios live in `europe-west3` | [`Dockerfile`](Dockerfile), [`server/index.ts`](server/index.ts) |
+| **Gradium AI Voice** | Native 24 kHz PCM WebSocket STT (`wss://api.gradium.ai/api/speech/asr`) + streaming 24 kHz PCM TTS (`wss://api.gradium.ai/api/speech/tts`), hands-free Call Mode with barge-in | [`server/voice-ws.ts`](server/voice-ws.ts), [`client/src/lib/voice-stream.ts`](client/src/lib/voice-stream.ts), [`server/gradium.test.ts`](server/gradium.test.ts) |
+| **Vonage (2FA + SMS)** | 4-step Vonage Verify API 2FA (`start` -> SMS OTP -> `check` -> grant/deny) on Consultant Sign-Off + Vonage SMS delivery for guided homeowner photo links | [`server/vonage.ts`](server/vonage.ts), [`server/vonage.test.ts`](server/vonage.test.ts) |
+| **ClickHouse Cloud** | Async `JSONEachRow` ingestion into `MergeTree` table `visitproof_events` (GCP `europe-west4`) + live SQL (`count()`, `quantile(0.95)`, `sum(tokens)`, `countIf()`) in Proof Board (`/api/analytics`) | [`server/clickhouse.ts`](server/clickhouse.ts), [`server/clickhouse.test.ts`](server/clickhouse.test.ts) |
+
 ## Gemini Model Documentation
 
 Every live AI capability in VisitProof runs on **Google Gemini (`gemini-3.8-flash`)** with strict structured JSON schemas (`responseMimeType: "application/json"`, `responseSchema`):
@@ -87,5 +100,6 @@ Open `http://localhost:8787` in a browser.
 
 ## Docs
 
+- [Architecture & Engineering Decisions (ADRs)](docs/ARCHITECTURE.md)
 - [5-Minute Demo Script](docs/demo-script.md)
 - [7-Slide Pitch Deck Outline](docs/slides-outline.md)
