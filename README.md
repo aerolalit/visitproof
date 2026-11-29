@@ -74,6 +74,23 @@ Full engineering rationale and Architecture Decision Records (ADRs) are in [docs
 | **Vonage (2FA + SMS)** | 4-step Vonage Verify API 2FA (`start` -> SMS OTP -> `check` -> grant/deny) on Consultant Sign-Off + Vonage SMS delivery for guided homeowner photo links | [`server/vonage.ts`](server/vonage.ts), [`server/vonage.test.ts`](server/vonage.test.ts) |
 | **ClickHouse Cloud** | Async `JSONEachRow` ingestion into `MergeTree` table `visitproof_events` (GCP `europe-west4`) + live SQL (`count()`, `quantile(0.95)`, `sum(tokens)`, `countIf()`) in Proof Board (`/api/analytics`) | [`server/clickhouse.ts`](server/clickhouse.ts), [`server/clickhouse.test.ts`](server/clickhouse.test.ts) |
 
+## Visual Proof by Challenge
+
+### 1. Google Cloud Run + 3 Pre-Seeded German Visits
+![Site Visits Dashboard](docs/screenshots/01-visits-dashboard.png)
+
+### 2. Reonic Main Track + Google Gemini (Gate, Bounding Boxes & Verbatim Proof)
+![Can I Leave Gate and Gemini Bounding Box](docs/screenshots/02-gate-evidence-gemini.png)
+
+### 3. Live Photo Quality Gate Refusal + Guided Homeowner Link (Vonage SMS & QR)
+![Homeowner Photo Guide with Vonage SMS and Flagged Glare Photo](docs/screenshots/03-homeowner-sms-vonage.png)
+
+### 4. Safe-to-Leave Reonic Handoff + Vonage Verify 2FA Sign-Off
+![Safe to Leave Handoff and Vonage 2FA Sign-Off](docs/screenshots/04-safe-handoff-vonage-2fa.png)
+
+### 5. ClickHouse Cloud Live SQL Observability + 4-Visit Proof Board
+![ClickHouse Cloud AI Agent Observability and Proof Board](docs/screenshots/05-clickhouse-proof-board.png)
+
 ## Gemini Model Documentation
 
 Every live AI capability in VisitProof runs on **Google Gemini (`gemini-3.8-flash`)** with strict structured JSON schemas (`responseMimeType: "application/json"`, `responseSchema`):
