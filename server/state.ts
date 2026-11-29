@@ -235,6 +235,16 @@ export class VisitState {
     await this.persist();
   }
 
+  async clearAnalysis(): Promise<void> {
+    this.transcriptCandidates = [];
+    this.transcriptFlags = [];
+    this.photoAnalyses = [];
+    this.overrides = {};
+    this.timings = {};
+    this.recompute();
+    await this.persist();
+  }
+
   recompute(): void {
     const unconditionedItems = this.items.map((item) => ({ ...item, conditions: [] }));
     const baseResults = reconcile(

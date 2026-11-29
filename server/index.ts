@@ -36,6 +36,8 @@ import {
 import { VisitState, type StoredPhoto } from "./state.ts";
 import { VisitManager } from "./visits.ts";
 import { attachVoiceWebSocket } from "./voice-ws.ts";
+import { checkVonageVerify, sendVonageSms, startVonageVerify } from "./vonage.ts";
+import { ensureClickHouseSchema, queryClickHouseAnalytics, trackEvent } from "./clickhouse.ts";
 
 export type ServerOptions = {
   checklistPath?: string;
@@ -203,40 +205,81 @@ export function createServer(options: ServerOptions = {}): http.Server {
   const captureSecret = randomBytes(32);
   const manager = new VisitManager(checklistPath, persistPath);
   const ready = manager.init().then(async () => {
-    // Pre-seed the default Mueller House demo visit on first boot so judges immediately see photos, transcript, evidence, and blockers.
-    const defaultVisit = manager.getStateById("mueller-house");
-    if (
-      defaultVisit &&
-      defaultVisit.photos.length === 0 &&
-      !defaultVisit.transcript &&
-      defaultVisit.items.some((i) => i.id === "sample-tile-type")
-    ) {
+    async function seedVisitIfEmpty(
+      visit: VisitState | null,
+      opts: { transcriptFile?: string; photosDirPath?: string; analysisFile?: string; photoList?: string }
+    ): Promise<void> {
+      if (
+        !visit ||
+        visit.photos.length > 0 ||
+        visit.transcript ||
+        !visit.items.some((i) => i.id === "sample-tile-type")
+      ) {
+        return;
+      }
       try {
-        if (transcriptPath && existsSync(transcriptPath)) {
-          const rawTranscript = JSON.parse(await readFile(transcriptPath, "utf8")) as unknown;
-          await defaultVisit.setTranscript(validateTranscript(rawTranscript));
+        if (opts.transcriptFile && existsSync(opts.transcriptFile)) {
+          const rawTranscript = JSON.parse(await readFile(opts.transcriptFile, "utf8")) as unknown;
+          await visit.setTranscript(validateTranscript(rawTranscript));
         }
-        const seedPaths = await loadDemoPhotoPaths(photoListPath, photosDir);
+        const seedPaths = await loadDemoPhotoPaths(opts.photoList, opts.photosDirPath);
         if (seedPaths.length > 0) {
           const seedPhotos: StoredPhoto[] = seedPaths.map((p) => ({
             id: randomUUID(),
             file: sanitizeFilename(basename(p), `${randomUUID()}.jpg`),
             path: p,
           }));
-          await defaultVisit.replacePhotos(seedPhotos);
+          await visit.replacePhotos(seedPhotos);
         }
-        if (existsSync(defaultSeedAnalysis)) {
-          const seed = JSON.parse(await readFile(defaultSeedAnalysis, "utf8")) as {
+        if (opts.analysisFile && existsSync(opts.analysisFile)) {
+          const seed = JSON.parse(await readFile(opts.analysisFile, "utf8")) as {
             transcriptCandidates: Candidate[];
             transcriptFlags: Flag[];
             photoAnalyses: PhotoAnalysis[];
             timings: Record<string, number>;
           };
-          await defaultVisit.setAnalysisResults(seed);
+          await visit.setAnalysisResults(seed);
         }
       } catch {
-        // Non-fatal: continue with unseeded default visit.
+        // Non-fatal: continue if seed files are missing.
       }
+    }
+
+    // 1) Mueller House: pre-analyzed with 1 remaining blocker (instant inspection)
+    await seedVisitIfEmpty(manager.getStateById("mueller-house"), {
+      transcriptFile: transcriptPath,
+      photosDirPath: photosDir,
+      photoList: photoListPath,
+      analysisFile: defaultSeedAnalysis,
+    });
+
+    // 2) Weber Residence: photos (including glare/closed-door bad photo) + transcript loaded, un-analyzed (1-click live Gemini run)
+    const weberDir = resolve("samples/scenarios/weber");
+    if (existsSync(weberDir) && manager.getActiveState().items.some((i) => i.id === "sample-tile-type")) {
+      const weber = await manager.ensureVisit(
+        "weber-residence",
+        "Weber Residence",
+        "Berlin-Pankow · Ready for live AI check"
+      );
+      await seedVisitIfEmpty(weber, {
+        transcriptFile: join(weberDir, "transcript.json"),
+        photosDirPath: join(weberDir, "photos"),
+      });
+    }
+
+    // 3) Schmidt Villa: complete 8/8 Safe-to-leave visit (instant Reonic Handoff + Vonage 2FA test)
+    const schmidtDir = resolve("samples/scenarios/schmidt");
+    if (existsSync(schmidtDir) && manager.getActiveState().items.some((i) => i.id === "sample-tile-type")) {
+      const schmidt = await manager.ensureVisit(
+        "schmidt-villa",
+        "Schmidt Villa",
+        "Potsdam · Complete Safe-to-Leave visit"
+      );
+      await seedVisitIfEmpty(schmidt, {
+        transcriptFile: join(schmidtDir, "transcript.json"),
+        photosDirPath: join(schmidtDir, "photos"),
+        analysisFile: join(schmidtDir, "seed-analysis.json"),
+      });
     }
   });
   const activeState = (): VisitState => manager.getActiveState();
@@ -424,6 +467,20 @@ export function createServer(options: ServerOptions = {}): http.Server {
         },
       });
 
+      const filledCount = state.results.filter((r) => r.status === "filled").length;
+      trackEvent({
+        visitId: manager.activeId,
+        clientName: manager.getActiveMeta().clientName,
+        eventType: "visit_analysis",
+        status: "ok",
+        latencyMs: Math.round(performance.now() - totalStart),
+        tokens: transcriptResult.out.tokens,
+        itemsFilled: filledCount,
+        blockersCount: state.blockers.length,
+        flagsCount: state.flags.length,
+        detail: `${photosToAnalyze.length} photos, ${transcriptToAnalyze?.segments.length ?? 0} transcript turns`,
+      });
+
       state.running = false;
       sendEvent(true);
       res.end();
@@ -491,6 +548,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
     const discard = () => void classification.finally(() => unlink(diskPath).catch(() => {}));
 
     try {
+      const gateStart = performance.now();
       const slotTitle = part?.text ? `${item.title}: ${part.text}` : item.title;
       const requirements = [item.description, part?.description].filter(Boolean).join(". ") || "No extra description";
       const gatePrompt = [
@@ -513,9 +571,20 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       if (!gateRes.data.accepted) {
         discard();
+        const reason = gateRes.data.reason?.trim() || "Photo does not meet the requirements. Please retake it.";
+        trackEvent({
+          visitId: verified.visitId,
+          clientName: manager.getMetaById(verified.visitId)?.clientName || "Site visit",
+          eventType: "photo_gate",
+          status: "refused",
+          latencyMs: Math.round(performance.now() - gateStart),
+          tokens: gateRes.tokens,
+          blockersCount: state.blockers.length,
+          detail: `${slotTitle}: ${reason}`,
+        });
         sendJson(res, 200, {
           accepted: false,
-          reason: gateRes.data.reason?.trim() || "Photo does not meet the requirements. Please retake it.",
+          reason,
           pendingSlots: verified.itemId ? undefined : getPendingPhotoSlots(state),
         });
         return;
@@ -531,10 +600,22 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       const stored: StoredPhoto = { id, file: displayFile, path: diskPath };
       await state.addCapturedPhoto(stored, analysis);
+      const acceptReason = gateRes.data.reason?.trim() || "Photo accepted";
+      trackEvent({
+        visitId: verified.visitId,
+        clientName: manager.getMetaById(verified.visitId)?.clientName || "Site visit",
+        eventType: "photo_gate",
+        status: "accepted",
+        latencyMs: Math.round(performance.now() - gateStart),
+        tokens: gateRes.tokens,
+        itemsFilled: 1,
+        blockersCount: state.blockers.length,
+        detail: `${slotTitle}: ${acceptReason}`,
+      });
 
       sendJson(res, 200, {
         accepted: true,
-        reason: gateRes.data.reason?.trim() || "Photo accepted",
+        reason: acceptReason,
         photo: {
           id: stored.id,
           file: stored.file,
@@ -591,6 +672,19 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "POST" && url.pathname === "/api/analysis/clear") {
+        const st = activeState();
+        if (st.running) {
+          throw new HttpError(409, "Analysis is currently running");
+        }
+        await st.clearAnalysis();
+        sendJson(res, 200, {
+          visits: manager.listVisits(),
+          state: withActiveMeta(st),
+        });
+        return;
+      }
+
       if (method === "POST" && url.pathname === "/api/visits/select") {
         const body = await readJsonBody<{ id?: string }>(req, MAX_JSON_BYTES);
         if (!body.id || typeof body.id !== "string") {
@@ -611,6 +705,12 @@ export function createServer(options: ServerOptions = {}): http.Server {
 
       if (method === "GET" && url.pathname === "/api/state") {
         sendJson(res, 200, withActiveMeta(state));
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/analytics") {
+        const analytics = await queryClickHouseAnalytics();
+        sendJson(res, 200, analytics);
         return;
       }
 
@@ -904,6 +1004,76 @@ export function createServer(options: ServerOptions = {}): http.Server {
         return;
       }
 
+      if (method === "POST" && url.pathname === "/api/capture-sms") {
+        const body = await readJsonBody<{ to?: string; itemId?: string; partId?: string }>(req, MAX_JSON_BYTES);
+        if (!body.to || typeof body.to !== "string") {
+          throw new HttpError(400, "Phone number is required");
+        }
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const base = publicUrl ? publicUrl.replace(/\/+$/, "") : `${proto}://${host}`;
+        const clientName = manager.getActiveMeta().clientName || "your site visit";
+
+        let captureUrl: string;
+        let smsText: string;
+
+        if (!body.itemId) {
+          const pending = getPendingPhotoSlots(state);
+          const token = signCaptureToken(captureSecret, manager.activeId);
+          captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
+          const countLabel =
+            pending.length <= 1 ? "the missing site photo" : `${pending.length} missing site photos`;
+          smsText = `VisitProof (${clientName}): Please upload ${countLabel} using this guided link: ${captureUrl}`;
+        } else {
+          const item = state.items.find((i) => i.id === body.itemId && i.type === "Image");
+          if (!item) {
+            throw new HttpError(404, "Image checklist item not found");
+          }
+          const partId = body.partId || (item.parts.length === 1 ? item.parts[0].id : "");
+          if (item.parts.length > 0 && !item.parts.some((p) => p.id === partId)) {
+            throw new HttpError(404, "Image slot part not found");
+          }
+          const token = signCaptureToken(captureSecret, manager.activeId, item.id, partId);
+          captureUrl = `${base}/capture.html?token=${encodeURIComponent(token)}`;
+          smsText = `VisitProof (${clientName}): Please upload a photo for "${item.title}" here: ${captureUrl}`;
+        }
+
+        const sent = await sendVonageSms(body.to, smsText);
+        sendJson(res, 200, { ok: true, messageId: sent.messageId, to: sent.to, url: captureUrl });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/2fa/start") {
+        const body = await readJsonBody<{ phone?: string }>(req, MAX_JSON_BYTES);
+        if (!body.phone || typeof body.phone !== "string") {
+          throw new HttpError(400, "Phone number is required");
+        }
+        const started = await startVonageVerify(body.phone, "VisitProof");
+        sendJson(res, 200, { ok: true, requestId: started.requestId, to: started.to });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/2fa/check") {
+        const body = await readJsonBody<{ requestId?: string; code?: string }>(req, MAX_JSON_BYTES);
+        if (!body.requestId || typeof body.requestId !== "string" || !body.code || typeof body.code !== "string") {
+          throw new HttpError(400, "requestId and code are required");
+        }
+        const result = await checkVonageVerify(body.requestId, body.code);
+        trackEvent({
+          visitId: manager.activeId,
+          clientName: manager.getActiveMeta().clientName,
+          eventType: "vonage_2fa",
+          status: result.verified ? "granted" : "denied",
+          latencyMs: 0,
+          detail: result.reason,
+        });
+        sendJson(res, result.verified ? 200 : 403, {
+          ok: result.verified,
+          verified: result.verified,
+          reason: result.reason,
+        });
+        return;
+      }
+
       if (method === "GET" && url.pathname === "/api/capture-info") {
         const token = url.searchParams.get("token") ?? "";
         const verified = verifyCaptureToken(captureSecret, token);
@@ -1093,6 +1263,7 @@ export function createServer(options: ServerOptions = {}): http.Server {
     }
   });
 
+  void ensureClickHouseSchema();
   attachVoiceWebSocket(server, manager, adminToken);
   return server;
 }

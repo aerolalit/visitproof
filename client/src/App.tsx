@@ -20,6 +20,7 @@ import {
   PhoneOff,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Share2,
   Shield,
@@ -102,6 +103,27 @@ type ProofVisit = {
   checks: { name: string; passed: boolean; detail: string }[];
   honestFailures: string[];
 };
+type AnalyticsData = {
+  configured: boolean;
+  summary: {
+    totalEvents: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    totalTokens: number;
+    gateAccepted: number;
+    gateRefused: number;
+    voiceTurns: number;
+  };
+  byType: { eventType: string; count: number; avgMs: number }[];
+  recent: {
+    createdAt: string;
+    clientName: string;
+    eventType: string;
+    status: string;
+    latencyMs: number;
+    detail: string;
+  }[];
+};
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -174,6 +196,7 @@ export default function App() {
   const [visitsFilter, setVisitsFilter] = useState<"ALL" | "BLOCKED" | "SAFE">("ALL");
   const [data, setData] = useState<PublicState | null>(null);
   const [proofVisits, setProofVisits] = useState<ProofVisit[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
 
   const [ownerFilter, setOwnerFilter] = useState("ALL");
   const [checklistFilter, setChecklistFilter] = useState<"ALL" | "ACTION" | "FILLED" | "NA">("ALL");
@@ -206,6 +229,8 @@ export default function App() {
     title: string;
     subtitle?: string;
     mode: "slot" | "visit";
+    itemId?: string;
+    partId?: string | null;
     url?: string;
     qr?: string;
     token?: string;
@@ -213,6 +238,16 @@ export default function App() {
     loading?: boolean;
     copied?: boolean;
   } | null>(null);
+  const [smsPhone, setSmsPhone] = useState("");
+  const [smsSending, setSmsSending] = useState(false);
+  const [twoFaOpen, setTwoFaOpen] = useState(false);
+  const [twoFaPhone, setTwoFaPhone] = useState("");
+  const [twoFaReqId, setTwoFaReqId] = useState<string | null>(null);
+  const [twoFaSentTo, setTwoFaSentTo] = useState<string | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState("");
+  const [twoFaBusy, setTwoFaBusy] = useState(false);
+  const [twoFaVerified, setTwoFaVerified] = useState(false);
+  const [twoFaResult, setTwoFaResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<"photos" | "transcript" | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PublicPhoto | null>(null);
   const [askOpen, setAskOpen] = useState(false);
@@ -345,6 +380,21 @@ export default function App() {
     } catch { /* ignore */ }
   }, []);
 
+  const fetchAnalytics = useCallback(async () => {
+    try {
+      const res = await fetch("/api/analytics", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = (await res.json()) as AnalyticsData;
+      setAnalytics(body);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (screen === "visit" && activeTab === "proof") {
+      void fetchAnalytics();
+    }
+  }, [screen, activeTab, fetchAnalytics]);
+
   useEffect(() => {
     fetchVisits();
     fetchState();
@@ -423,6 +473,11 @@ export default function App() {
     setAskOpen(false);
     setAskHistory([]);
     setRecentVoiceTurns(null);
+    setTwoFaOpen(false);
+    setTwoFaReqId(null);
+    setTwoFaCode("");
+    setTwoFaVerified(false);
+    setTwoFaResult(null);
     prevBlockersCountRef.current = null;
     setSelectedItemId(null);
     setSheetOpen(false);
@@ -477,6 +532,25 @@ export default function App() {
       showToast(`Started visit for ${body.visit?.clientName || "client"}`);
     } catch {
       showToast("Network error creating visit");
+    }
+  };
+
+  const clearAnalysis = async () => {
+    if (analyzing) return;
+    try {
+      const res = await fetch("/api/analysis/clear", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Could not clear analysis");
+        return;
+      }
+      const out = (await res.json()) as { visits?: { visits: VisitListItem[] }; state: PublicState };
+      setData(out.state);
+      if (out.visits?.visits) setVisits(out.visits.visits);
+      setSelectedItemId(null);
+      showToast("Analysis cleared. Tap Check Visit to run Gemini live.");
+    } catch {
+      showToast("Could not clear analysis");
     }
   };
 
@@ -1177,20 +1251,102 @@ export default function App() {
   };
 
   const openQrCapture = async (itemId: string, partId: string | null, title: string) => {
-    setQrModal({ title: `Photo: ${title}`, mode: "slot", loading: true });
+    setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, loading: true });
     try {
       const qs = new URLSearchParams({ itemId });
       if (partId) qs.set("partId", partId);
       const res = await fetch(`/api/capture-link?${qs.toString()}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.url) {
-        setQrModal({ title: `Photo: ${title}`, mode: "slot", status: body.error || "Could not create capture link" });
+        setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, status: body.error || "Could not create capture link" });
         return;
       }
       const token = new URL(body.url, location.origin).searchParams.get("token") ?? undefined;
-      setQrModal({ title: `Photo: ${title}`, mode: "slot", url: body.url, qr: body.qr, token });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, url: body.url, qr: body.qr, token });
     } catch {
-      setQrModal({ title: `Photo: ${title}`, mode: "slot", status: "Network error creating capture link" });
+      setQrModal({ title: `Photo: ${title}`, mode: "slot", itemId, partId, status: "Network error creating capture link" });
+    }
+  };
+
+  const startTwoFa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFaPhone.trim() || twoFaBusy) return;
+    setTwoFaBusy(true);
+    setTwoFaResult(null);
+    try {
+      const res = await fetch("/api/2fa/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: twoFaPhone.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.requestId) {
+        setTwoFaResult({ ok: false, msg: body.error || "Could not send 2FA code" });
+        return;
+      }
+      setTwoFaReqId(body.requestId);
+      setTwoFaSentTo(body.to || twoFaPhone.trim());
+      setTwoFaCode("");
+      showToast(`2FA code sent to ${body.to || twoFaPhone.trim()}`, "ok");
+    } catch {
+      setTwoFaResult({ ok: false, msg: "Network error sending 2FA code" });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
+  const verifyTwoFa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFaReqId || !twoFaCode.trim() || twoFaBusy) return;
+    setTwoFaBusy(true);
+    setTwoFaResult(null);
+    try {
+      const res = await fetch("/api/2fa/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: twoFaReqId, code: twoFaCode.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.verified) {
+        setTwoFaVerified(true);
+        setTwoFaResult({ ok: true, msg: body.reason || "Identity verified via Vonage 2FA." });
+        showToast("2FA Verified! Sign-off unlocked.", "ok");
+      } else {
+        setTwoFaResult({ ok: false, msg: body.reason || body.error || "Access denied: invalid code." });
+      }
+    } catch {
+      setTwoFaResult({ ok: false, msg: "Network error checking code" });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
+  const sendHomeownerSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrModal || !smsPhone.trim() || smsSending) return;
+    setSmsSending(true);
+    try {
+      const res = await fetch("/api/capture-sms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: smsPhone.trim(),
+          ...(qrModal.mode === "slot" && qrModal.itemId
+            ? { itemId: qrModal.itemId, partId: qrModal.partId || undefined }
+            : {}),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || "Could not send SMS", "warn");
+        return;
+      }
+      setQrModal((m) => (m ? { ...m, status: `ACCEPTED: SMS sent via Vonage to ${body.to}` } : m));
+      showToast(`SMS sent to ${body.to}`, "ok");
+    } catch {
+      showToast("Network error sending SMS", "warn");
+    } finally {
+      setSmsSending(false);
     }
   };
 
@@ -1395,6 +1551,7 @@ export default function App() {
     if (!data) return;
     const payload = {
       exportedAt: new Date().toISOString(),
+      signedOffWithVonage2FA: twoFaVerified,
       client: data.activeVisit,
       readiness: { ready: metrics.ready, total: metrics.total, pct: metrics.pct, safeToLeave: blockers.length === 0 },
       results: data.results,
@@ -1559,9 +1716,15 @@ export default function App() {
                         </div>
                       </div>
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border shrink-0 ${
-                        !started ? "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]" : isGreen ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
+                        !started
+                          ? "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]"
+                          : v.readyCount === 0
+                            ? "bg-[#FEF6E7] text-[#9A6400] border-[#F6DFB0]"
+                            : isGreen
+                              ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]"
+                              : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
                       }`}>
-                        {!started ? "New" : isGreen ? "Safe" : `${v.blockersCount} left`}
+                        {!started ? "New" : v.readyCount === 0 ? "Ready to check" : isGreen ? "Safe" : `${v.blockersCount} left`}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-[#6E6D66] pt-2.5 border-t border-[#EFEFEA] tabular-nums">
@@ -1576,7 +1739,7 @@ export default function App() {
             <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D5D4CC] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold">Want to watch the live AI pipeline?</div>
-                <div className="text-xs text-[#6E6D66]">Tap Mueller House above to inspect immediately, or re-run Gemini live on the sample visit (~15s).</div>
+                <div className="text-xs text-[#6E6D66]">Open Weber Residence to run Gemini live in 1 tap, inspect Mueller or Schmidt immediately, or start a new visit below.</div>
               </div>
               <button
                 type="button"
@@ -1717,6 +1880,19 @@ export default function App() {
                           </h2>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {(metrics.ready > 0 || (data?.flags.length ?? 0) > 0) && (
+                            <button
+                              type="button"
+                              disabled={analyzing}
+                              onClick={clearAnalysis}
+                              aria-label="Clear analysis"
+                              title="Clear analysis to re-run Gemini fresh"
+                              className="h-8 px-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold flex items-center gap-1 active:scale-95 transition disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span className="hidden sm:inline">Reset</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={speakBlockers}
@@ -1794,7 +1970,7 @@ export default function App() {
 
                     {/* Blockers (Hero Section — Always Above the Fold on 390px) */}
                     <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <h3 className="text-[15px] font-extrabold">Blockers</h3>
                           <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{blockers.length}</span>
@@ -1839,6 +2015,14 @@ export default function App() {
                               >
                                 <Download className="w-3.5 h-3.5" />
                                 <span>Export JSON</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTwoFaOpen(true)}
+                                className="h-10 px-3.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition"
+                              >
+                                <ShieldCheck className={`w-3.5 h-3.5 ${twoFaVerified ? "text-[#16B368]" : ""}`} />
+                                <span>{twoFaVerified ? "2FA Verified" : "Sign Off (2FA)"}</span>
                               </button>
                             </div>
                           )}
@@ -2146,35 +2330,118 @@ export default function App() {
 
                 {/* TAB: PROOF BOARD */}
                 {activeTab === "proof" && (
-                  <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{proofVisits.length}</span>
-                    </div>
-                    <p className="text-xs text-[#6E6D66]">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {proofVisits.map((v) => (
-                        <div key={v.id} className="p-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
-                          <div className="text-sm font-extrabold">{v.name}</div>
-                          <div className="text-xs text-[#5C5C57] tabular-nums">
-                            Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
+                  <div className="space-y-4">
+                    {analytics?.configured && (
+                      <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#787770]">ClickHouse Cloud · Live SQL</div>
+                            <h3 className="text-[15px] font-extrabold">AI Agent Observability</h3>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => void fetchAnalytics()}
+                            className="h-8 px-3 rounded-xl bg-[#F6F6F4] hover:bg-[#EFEFEA] border border-[#E4E4DF] text-xs font-bold text-[#141413]"
+                          >
+                            Refresh
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Events Logged</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">{analytics.summary.totalEvents}</div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">p95 Latency</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {(analytics.summary.p95LatencyMs / 1000).toFixed(1)}s
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Photo Gate</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {analytics.summary.gateAccepted} ok / {analytics.summary.gateRefused} ref
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF]">
+                            <div className="text-[10px] font-extrabold uppercase text-[#787770]">Gemini Tokens</div>
+                            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+                              {analytics.summary.totalTokens >= 1000
+                                ? `${(analytics.summary.totalTokens / 1000).toFixed(1)}k`
+                                : analytics.summary.totalTokens}
+                            </div>
+                          </div>
+                        </div>
+
+                        {analytics.byType.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {v.checks.map((c, i) => (
-                              <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                                c.passed ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
-                              }`}>
-                                {c.passed ? "PASS" : "MISS"}: {c.name}
+                            {analytics.byType.map((row) => (
+                              <span
+                                key={row.eventType}
+                                className="px-2.5 py-1 rounded-full bg-[#F6F6F4] border border-[#E4E4DF] text-[11px] font-bold text-[#141413] tabular-nums"
+                              >
+                                {row.eventType}: {row.count} ({(row.avgMs / 1000).toFixed(1)}s avg)
                               </span>
                             ))}
                           </div>
-                          <div className={`text-xs ${v.honestFailures.length > 0 ? "text-[#C8372D]" : "text-[#1E7F4E]"}`}>
-                            {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
+                        )}
+
+                        {analytics.recent.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#787770]">Recent Live Traces</div>
+                            {analytics.recent.slice(0, 5).map((ev, idx) => (
+                              <div key={idx} className="p-2.5 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-extrabold text-[#141413] truncate">
+                                    {ev.clientName} · <span className="font-bold text-[#6E6D66]">{ev.eventType}</span>
+                                  </div>
+                                  {ev.detail && <div className="text-[11px] text-[#5C5C57] truncate">{ev.detail}</div>}
+                                </div>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
+                                  ev.status === "refused" || ev.status === "denied" || ev.status === "error"
+                                    ? "bg-[#FEF0EC] text-[#D94326] border-[#FACBC0]"
+                                    : "bg-[#E9F9F0] text-[#118C53] border-[#B6EBD0]"
+                                }`}>
+                                  {ev.status}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
+                        )}
+                      </section>
+                    )}
+
+                    <section className="rounded-2xl bg-white border border-[#E4E4DF] p-4 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-[15px] font-extrabold">Proof Board (4-visit eval)</h3>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#F6F6F4] text-[#6E6D66] text-xs font-extrabold">{proofVisits.length}</span>
+                      </div>
+                      <p className="text-xs text-[#6E6D66]">Measured pipeline performance vs. a single plain prompt, including a modified conditional checklist and honest limits.</p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {proofVisits.map((v) => (
+                          <div key={v.id} className="p-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] space-y-2">
+                            <div className="text-sm font-extrabold">{v.name}</div>
+                            <div className="text-xs text-[#5C5C57] tabular-nums">
+                              Pipeline: <strong>{v.pipelineChoiceScore}</strong> choices, <strong>{v.pipelineTrapScore}</strong> traps ({v.pipelineSeconds}s) | Plain prompt: {v.baselineChoiceScore} ({v.baselineSeconds}s)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {v.checks.map((c, i) => (
+                                <span key={i} className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                  c.passed ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
+                                }`}>
+                                  {c.passed ? "PASS" : "MISS"}: {c.name}
+                                </span>
+                              ))}
+                            </div>
+                            <div className={`text-xs ${v.honestFailures.length > 0 ? "text-[#C8372D]" : "text-[#1E7F4E]"}`}>
+                              {v.honestFailures.length > 0 ? `Honest limits: ${v.honestFailures.join(" | ")}` : "No misses on this visit."}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  </div>
                 )}
               </div>
 
@@ -2611,23 +2878,42 @@ export default function App() {
                     )}
                   </div>
                   {qrModal.url && (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={shareQrUrl}
-                        className="flex-1 h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
-                      >
-                        <Share2 className="w-4 h-4" />
-                        <span>Share link</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={copyQrUrl}
-                        className="h-12 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
-                      >
-                        {qrModal.copied ? <Check className="w-4 h-4 text-[#118C53]" /> : <Copy className="w-4 h-4" />}
-                        <span>{qrModal.copied ? "Copied" : "Copy"}</span>
-                      </button>
+                    <div className="space-y-2.5">
+                      <form onSubmit={sendHomeownerSms} className="flex gap-2">
+                        <input
+                          type="tel"
+                          value={smsPhone}
+                          onChange={(e) => setSmsPhone(e.target.value)}
+                          placeholder="Homeowner phone (+49...)"
+                          className="flex-1 h-12 rounded-2xl border border-[#D5D4CC] bg-white px-3.5 text-base sm:text-sm font-medium"
+                        />
+                        <button
+                          type="submit"
+                          disabled={smsSending || !smsPhone.trim()}
+                          className="h-12 px-4 rounded-2xl bg-[#141413] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition disabled:opacity-40 shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{smsSending ? "Sending..." : "Send SMS"}</span>
+                        </button>
+                      </form>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={shareQrUrl}
+                          className="flex-1 h-11 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                        >
+                          <Share2 className="w-4 h-4" />
+                          <span>Share link</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={copyQrUrl}
+                          className="h-11 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                        >
+                          {qrModal.copied ? <Check className="w-4 h-4 text-[#118C53]" /> : <Copy className="w-4 h-4" />}
+                          <span>{qrModal.copied ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3110,6 +3396,118 @@ export default function App() {
           <div className="text-xs text-white/80 font-bold text-center">
             {lightboxPhoto.file}
             {!lightboxPhoto.usable && lightboxPhoto.issues.length > 0 ? ` · ${lightboxPhoto.issues.join(", ")}` : ""}
+          </div>
+        </div>
+      )}
+
+      {/* VONAGE 2FA SIGN-OFF MODAL */}
+      {twoFaOpen && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setTwoFaOpen(false); }}
+          className="fixed inset-0 z-50 bg-[#141413]/50 flex items-end lg:items-center justify-center p-0 lg:p-4"
+        >
+          <div className="w-full max-w-md rounded-t-3xl lg:rounded-3xl bg-white p-5 pb-safe shadow-2xl space-y-4">
+            <div className="w-11 h-1 rounded-full bg-[#D5D4CC] mx-auto lg:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold truncate">Consultant Sign-Off (Vonage 2FA)</h3>
+                <p className="text-xs text-[#6E6D66] mt-0.5">
+                  Verify your identity with a 6-digit SMS code to lock and export {data?.activeVisit?.clientName || "this visit"}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setTwoFaOpen(false)} className="w-9 h-9 rounded-full bg-[#F6F6F4] flex items-center justify-center shrink-0">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {twoFaVerified ? (
+              <div className="space-y-3">
+                <div className="p-4 rounded-2xl bg-[#E9F9F0] border border-[#B6EBD0] text-[#118C53] text-xs font-bold flex items-center gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>Access granted. Identity verified via Vonage 2FA. Handoff &amp; export unlocked.</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { void copyHandoffSummary(); setTwoFaOpen(false); }}
+                    className="flex-1 h-12 rounded-2xl bg-[#141413] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <Copy className="w-4 h-4" />
+                    <span>Copy Handoff</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { exportVisitJson(); setTwoFaOpen(false); }}
+                    className="flex-1 h-12 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#141413] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
+              </div>
+            ) : !twoFaReqId ? (
+              <form onSubmit={startTwoFa} className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#5C5C57]">Consultant mobile number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={twoFaPhone}
+                    onChange={(e) => setTwoFaPhone(e.target.value)}
+                    placeholder="+49 170 1234567"
+                    className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={twoFaBusy || !twoFaPhone.trim()}
+                  className="w-full h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm disabled:opacity-40"
+                >
+                  {twoFaBusy ? "Sending 6-digit code..." : "Send 2FA Code via Vonage"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={verifyTwoFa} className="space-y-3">
+                <div className="p-3 rounded-xl bg-[#F6F6F4] border border-[#E4E4DF] text-xs text-[#5C5C57]">
+                  Code sent via Vonage Verify to <strong className="text-[#141413]">{twoFaSentTo}</strong>.
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#5C5C57]">Enter 6-digit verification code</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full h-12 rounded-xl border border-[#D5D4CC] px-3.5 text-base sm:text-sm tracking-widest font-extrabold text-center"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={twoFaBusy || twoFaCode.trim().length < 4}
+                    className="flex-1 h-12 rounded-2xl bg-[#141413] text-white font-extrabold text-sm disabled:opacity-40"
+                  >
+                    {twoFaBusy ? "Verifying..." : "Verify & Unlock"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTwoFaReqId(null); setTwoFaCode(""); setTwoFaResult(null); }}
+                    className="h-12 px-4 rounded-2xl bg-[#F6F6F4] border border-[#E4E4DF] text-[#5C5C57] text-xs font-bold"
+                  >
+                    Resend
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {twoFaResult && !twoFaVerified && (
+              <div className="p-3 rounded-2xl bg-[#FEF0EC] border border-[#FACBC0] text-[#D94326] text-xs font-bold text-center">
+                Access denied: {twoFaResult.msg}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -1,0 +1,189 @@
+{
+  "transcriptCandidates": [
+    {
+      "itemId": "sample-tile-type",
+      "source": "transcript",
+      "partIds": ["tile-frankfurt"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.96,
+      "note": "Homeowner confirmed dark grey Frankfurt pan tiles",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 3,
+          "timeSeconds": 75,
+          "quote": "Our roof uses dark grey Frankfurt pan tiles with a 30 degree pitch from the builder plans, and the front gravel courtyard is completely open for scaffolding."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-scaffolding",
+      "source": "transcript",
+      "partIds": ["scaff-yes"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.97,
+      "note": "Wide gravel courtyard open for scaffolding",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 3,
+          "timeSeconds": 75,
+          "quote": "the front gravel courtyard is completely open for scaffolding."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-roof-pitch",
+      "source": "transcript",
+      "partIds": [],
+      "text": "30°",
+      "notApplicable": false,
+      "confidence": 0.98,
+      "note": "Confirmed 30° from builder plans",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 3,
+          "timeSeconds": 75,
+          "quote": "Our roof uses dark grey Frankfurt pan tiles with a 30 degree pitch from the builder plans"
+        }
+      ]
+    },
+    {
+      "itemId": "sample-cabinet-replace",
+      "source": "transcript",
+      "partIds": ["cab-no"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.97,
+      "note": "Modern digital meter cabinet with SPD and spare DIN-rail space; no replacement needed",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 5,
+          "timeSeconds": 140,
+          "quote": "you already have a digital smart meter, surge protection, and plenty of spare DIN-rail space. No meter cabinet replacement needed."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-hot-water",
+      "source": "transcript",
+      "partIds": ["hw-tank"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.97,
+      "note": "Hot water storage tank only",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 1,
+          "timeSeconds": 25,
+          "quote": "We have a 2016 Vaillant ecoTEC gas condensing boiler on the wall with a hot water storage tank right underneath it."
+        }
+      ]
+    },
+    {
+      "itemId": "sample-neighbour-dist",
+      "source": "transcript",
+      "partIds": ["dist-5-10"],
+      "text": "",
+      "notApplicable": false,
+      "confidence": 0.98,
+      "note": "Laser measured 8.40 m to neighbouring building",
+      "evidence": [
+        {
+          "kind": "quote",
+          "segmentIndex": 4,
+          "timeSeconds": 108,
+          "quote": "It is 8.40 metres to the neighbouring house, so comfortably in the 5 to 10 metre range."
+        }
+      ]
+    }
+  ],
+  "transcriptFlags": [],
+  "photoAnalyses": [
+    {
+      "file": "01-gas-boiler.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Wall-mounted Vaillant gas condensing boiler with insulated piping and hot water storage tank below.",
+      "slots": [
+        {
+          "itemId": "sample-hp-photos",
+          "partId": "part-heating",
+          "confidence": 0.96,
+          "box": [90, 180, 920, 820]
+        }
+      ],
+      "candidates": [],
+      "flags": []
+    },
+    {
+      "file": "02-gas-nameplate.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Sharp legible Vaillant ecoTEC plus VC 206/5-5 nameplate (20 kW, Baujahr 2016).",
+      "slots": [
+        {
+          "itemId": "sample-hp-photos",
+          "partId": "part-nameplate",
+          "confidence": 0.98,
+          "box": [180, 110, 820, 890]
+        }
+      ],
+      "candidates": [],
+      "flags": []
+    },
+    {
+      "file": "03-modern-meter-cabinet.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Open modern meter cabinet showing digital smart meter, Hager breakers, and spare rail space.",
+      "slots": [
+        {
+          "itemId": "sample-cabinet-photo",
+          "partId": "part-open-cabinet",
+          "confidence": 0.97,
+          "box": [70, 120, 930, 880]
+        }
+      ],
+      "candidates": [],
+      "flags": []
+    },
+    {
+      "file": "04-villa-roof.jpg",
+      "usable": true,
+      "issues": [],
+      "description": "Modern two-story house with dark grey Frankfurt pan tiles and clear courtyard access for scaffolding.",
+      "slots": [],
+      "candidates": [
+        {
+          "itemId": "sample-scaffolding",
+          "source": "photo",
+          "partIds": ["scaff-yes"],
+          "text": "",
+          "notApplicable": false,
+          "confidence": 0.93,
+          "note": "Open gravel courtyard clearly visible for scaffolding",
+          "evidence": [
+            {
+              "kind": "photo",
+              "file": "04-villa-roof.jpg",
+              "note": "Open gravel courtyard clearly visible for scaffolding",
+              "box": [60, 100, 480, 900]
+            }
+          ]
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "timings": {
+    "transcript": 3.8,
+    "photos": 5.1,
+    "total": 5.4
+  }
+}
