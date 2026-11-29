@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>VisitProof Pitch Deck — Big Berlin Hack 2026</title>
+  <style>
+    @page { size: 1280px 720px; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: #FAF9F7;
+      color: #141413;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .slide {
+      width: 1280px;
+      height: 720px;
+      padding: 56px 68px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      page-break-after: always;
+      background: #FAF9F7;
+      overflow: hidden;
+    }
+    .slide.dark {
+      background: #141413;
+      color: #FAF9F7;
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #787770;
+    }
+    .slide.dark .top-bar { color: #A6A59E; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .pill.coral { background: #FDF2F1; color: #C8372D; border: 1px solid #F5C6C2; }
+    .pill.green { background: #EEF7F2; color: #1E7F4E; border: 1px solid #BCE0CC; }
+    .pill.ink { background: #EFEFEA; color: #141413; border: 1px solid #E4E4DF; }
+    h1 { font-size: 58px; font-weight: 900; line-height: 1.05; letter-spacing: -0.03em; }
+    h2 { font-size: 40px; font-weight: 900; line-height: 1.1; letter-spacing: -0.025em; margin-bottom: 24px; }
+    .sub { font-size: 22px; color: #5C5C57; line-height: 1.4; max-width: 920px; margin-top: 16px; }
+    .slide.dark .sub { color: #D5D4CC; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 22px; }
+    .card {
+      background: #FFFFFF;
+      border: 1.5px solid #E4E4DF;
+      border-radius: 22px;
+      padding: 26px;
+    }
+    .card.coral-banner {
+      background: linear-gradient(135deg, #F27127, #E6496E);
+      color: #FFFFFF;
+      border: none;
+    }
+    .card.green-banner {
+      background: linear-gradient(135deg, #16B368, #0E8F51);
+      color: #FFFFFF;
+      border: none;
+    }
+    .card h3 { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
+    .card p, .card li { font-size: 16px; line-height: 1.48; color: #5C5C57; }
+    .card.coral-banner p, .card.green-banner p { color: rgba(255,255,255,0.92); }
+    .card ul { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+    .stat { font-size: 44px; font-weight: 900; letter-spacing: -0.03em; color: #141413; line-height: 1; }
+    .stat.green { color: #16B368; }
+    .stat.coral { color: #E6496E; }
+    .stat-label { font-size: 14px; font-weight: 700; color: #6E6D66; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; background: #FFFFFF; border-radius: 18px; overflow: hidden; border: 1.5px solid #E4E4DF; }
+    th, td { padding: 14px 18px; text-align: left; border-bottom: 1px solid #EFEFEA; font-size: 15px; }
+    th { background: #F6F6F4; font-weight: 800; color: #141413; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #787770;
+      border-top: 1px solid #E4E4DF;
+      padding-top: 14px;
+    }
+    .slide.dark .footer { border-color: #2B2B28; color: #9C9B94; }
+    .code-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px;
+      background: #F0EFEA;
+      padding: 3px 8px;
+      border-radius: 6px;
+      color: #141413;
+    }
+    .slide.dark .code-pill { background: #262624; color: #FAF9F7; }
+  </style>
+</head>
+<body>
+
+  <!-- SLIDE 1: TITLE -->
+  <section class="slide dark">
+    <div class="top-bar">
+      <span>Big Berlin Hack 2026 &middot; Reonic Track</span>
+      <span>Live on Google Cloud Run</span>
+    </div>
+    <div>
+      <div style="display:flex; gap:10px; margin-bottom:24px;">
+        <span class="pill coral">Not yet: 1 blocker</span>
+        <span class="pill green">Safe to leave: 8/8 ready</span>
+      </div>
+      <h1>VisitProof</h1>
+      <p class="sub" style="font-size:28px; color:#FAF9F7; font-weight:700; margin-top:12px;">
+        The "Can I leave?" AI site-visit copilot for solar &amp; heat pump installers.
+      </p>
+      <p class="sub">
+        Turns unsorted site photos and messy homeowner conversations into a grounded Reonic checklist with verbatim quotes, bounding boxes, and instant bad-photo refusal before the consultant leaves the driveway.
+      </p>
+    </div>
+    <div class="footer">
+      <span>https://visitproof-728129504519.europe-west3.run.app</span>
+      <span>github.com/aerolalit/visitproof &middot; Slide 1 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 2: THE PROBLEM -->
+  <section class="slide">
+    <div class="top-bar">
+      <span>01 &middot; The Problem</span>
+      <span>Why Site Visits Break Downstream Planning</span>
+    </div>
+    <div>
+      <h2>One missed photo or wrong measurement costs a second house visit.</h2>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Messy Field Evidence</h3>
+          <p>Dark basements, flash glare on meter cabinets, fingers in frame, and chatty 30-minute conversations full of rough guesses.</p>
+        </div>
+        <div class="card">
+          <h3>Contradictions &amp; Traps</h3>
+          <p>Homeowner guesses 42&deg; roof pitch, then finds a 35&deg; invoice later. Guesses 6 m to neighbour, laser measures 3.80 m.</p>
+        </div>
+        <div class="card">
+          <h3>Discovered Too Late</h3>
+          <p>Meeting summaries happen back at the office. Missing boiler nameplates or old meter cabinets surface only on install day.</p>
+        </div>
+      </div>
+    </div>
+    <div class="footer">
+      <span>VisitProof &middot; Reonic Track</span>
+      <span>Slide 2 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 3: THE SOLUTION -->
+  <section class="slide">
+    <div class="top-bar">
+      <span>02 &middot; The Solution</span>
+      <span>Pre-Departure "Can I Leave?" Gate</span>
+    </div>
+    <div>
+      <h2>Verify the visit before leaving the driveway.</h2>
+      <div class="grid-2" style="margin-bottom:20px;">
+        <div class="card coral-banner">
+          <h3>Not Yet: Blockers Grouped by Owner</h3>
+          <p>Separates what the <strong>Consultant on site</strong> must snap now, what to <strong>Ask the homeowner</strong> (via signed SMS link), and what needs an <strong>Electrician</strong>.</p>
+        </div>
+        <div class="card green-banner">
+          <h3>Safe to Leave: Ready for Reonic Handoff</h3>
+          <p>Once every required slot passes quality checks, the gate flips green, unlocking Copy Summary, structured JSON export, and Vonage 2FA sign-off.</p>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Verifiable Proof</h3>
+          <p>Every answer cites a verbatim timestamped quote or a Gemini bounding box on the exact photo.</p>
+        </div>
+        <div class="card">
+          <h3>Live Photo Quality Gate</h3>
+          <p>Refuses blurry, dark, glared, finger-in-frame, or closed-door shots in 3.5 to 4.9 s with a plain retake reason.</p>
+        </div>
+        <div class="card">
+          <h3>Postponed Scope = N/A</h3>
+          <p>When a homeowner postpones PV, VisitProof marks it N/A with the quote and clears false blockers.</p>
+        </div>
+      </div>
+    </div>
+    <div class="footer">
+      <span>VisitProof &middot; Reonic Track</span>
+      <span>Slide 3 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 4: ARCHITECTURE -->
+  <section class="slide">
+    <div class="top-bar">
+      <span>03 &middot; Technical Depth</span>
+      <span>Hybrid AI + Deterministic Pipeline (Not One Giant Prompt)</span>
+    </div>
+    <div>
+      <h2>Why parallel Gemini + deterministic rules beats a single prompt.</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Multimodal Perception (Google Gemini 3.8 Flash)</h3>
+          <ul>
+            <li><strong>Parallel per-segment transcript extraction:</strong> cut latency from 33-238 s down to <strong>12 to 14 s</strong> with strict JSON <span class="code-pill">responseSchema</span>.</li>
+            <li><strong>Vision classification &amp; boxes:</strong> maps unsorted photos to slots with <span class="code-pill">[ymin, xmin, ymax, xmax]</span> boxes and glare/blur rejection.</li>
+            <li><strong>Audio speaker diarization:</strong> splits live recordings into Consultant vs. Homeowner turns.</li>
+            <li><strong>Grounded voice Q&amp;A:</strong> answers questions and applies validated checklist updates live.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Deterministic Rules (Zero Hallucination Layer)</h3>
+          <ul>
+            <li><strong>Dynamic schema loader (<span class="code-pill">checklist.ts</span>):</strong> loads any Reonic JSON checklist with <strong>0 code changes</strong>.</li>
+            <li><strong>Conditional visibility (<span class="code-pill">reconcile.ts</span>):</strong> evaluates <span class="code-pill">conditionalAction</span> hide/show rules deterministically.</li>
+            <li><strong>Conflict &amp; distance guardrails:</strong> flags photo-vs-speech conflicts and blocks photo-only metric distance guesses.</li>
+            <li><strong>Security (<span class="code-pill">security.ts</span>):</strong> HMAC-SHA256 visit-pinned tokens, magic-byte upload checks, PII log masking.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="footer">
+      <span>Full ADRs in docs/ARCHITECTURE.md</span>
+      <span>Slide 4 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 5: STRETCH GOALS & SPONSOR STACK -->
+  <section class="slide">
+    <div class="top-bar">
+      <span>04 &middot; Stretch Goals &amp; Production Stack</span>
+      <span>Every Integration Runs Live in the Core Path</span>
+    </div>
+    <div>
+      <h2>Built for real consultants on site and ops teams in the office.</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Capability / Sponsor</th>
+            <th>Live Technical Implementation</th>
+            <th>User Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Google Gemini</strong></td>
+            <td><span class="code-pill">gemini-3.8-flash</span> across 6 live multimodal paths (text, vision, audio)</td>
+            <td>12 s extraction, bounding boxes, live photo gate</td>
+          </tr>
+          <tr>
+            <td><strong>Gradium AI Voice</strong></td>
+            <td>24 kHz PCM WebSocket STT (~200 ms) + streaming TTS (~400 ms TTFA)</td>
+            <td>Hands-free Call Mode + live voice checklist updates</td>
+          </tr>
+          <tr>
+            <td><strong>Vonage 2FA + SMS</strong></td>
+            <td>Verify API 4-step SMS OTP (<span class="code-pill">/api/2fa/*</span>) + SMS API (<span class="code-pill">/api/capture-sms</span>)</td>
+            <td>Text homeowner photo guide + lock Safe-to-Leave sign-off</td>
+          </tr>
+          <tr>
+            <td><strong>ClickHouse Cloud</strong></td>
+            <td>Async <span class="code-pill">JSONEachRow</span> into <span class="code-pill">MergeTree</span> + live SQL (<span class="code-pill">quantile(0.95)</span>)</td>
+            <td>Real-time fleet p95 latency, tokens, photo refusal tracking</td>
+          </tr>
+          <tr>
+            <td><strong>Google Cloud Run</strong></td>
+            <td>Non-root Node 22 Slim container + installable Desktop/Mobile PWA</td>
+            <td>Instant HTTPS access, 3 pre-seeded German house visits</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="footer">
+      <span>VisitProof &middot; All 3 Reonic Stretch Goals Shipped</span>
+      <span>Slide 5 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 6: MEASURED PROOF & HONEST LIMITS -->
+  <section class="slide">
+    <div class="top-bar">
+      <span>05 &middot; Proof Board</span>
+      <span>Measured Accuracy, Adaptability &amp; Honest Limits</span>
+    </div>
+    <div>
+      <h2>How we know it works (and where it still fails).</h2>
+      <div class="grid-3" style="margin-bottom:22px;">
+        <div class="card">
+          <div class="stat green">69 / 69</div>
+          <div class="stat-label">Radio &amp; Checkbox items (47/47 traps, 0 dropped quotes, 12-14 s)</div>
+        </div>
+        <div class="card">
+          <div class="stat">8 / 8</div>
+          <div class="stat-label">Photo quality gate verdicts (refusals 3.5-4.9 s) &amp; 21/21 unit tests</div>
+        </div>
+        <div class="card">
+          <div class="stat coral">0</div>
+          <div class="stat-label">Code changes needed on Visit 4 (modified conditional checklist)</div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Honest Limits (Shown Transparently on the Proof Board)</h3>
+        <ul>
+          <li><strong>Multi-roof disambiguation:</strong> In Visits 1 &amp; 4, a close-up of a corrugated annex roof (<span class="code-pill">Other</span>) overrode the main roof tile (<span class="code-pill">Frankfurt pan tile</span>).</li>
+          <li><strong>Low-confidence conflicts:</strong> Antique meter cabinet conflict missed once when transcript confidence was low.</li>
+          <li><strong>Calibration:</strong> Single photos cannot prove metric distances without a reference scale (intentionally restricted to laser/speech).</li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer">
+      <span>Full benchmark in eval/proof-board-summary.json</span>
+      <span>Slide 6 / 7</span>
+    </div>
+  </section>
+
+  <!-- SLIDE 7: TRY IT LIVE -->
+  <section class="slide dark">
+    <div class="top-bar">
+      <span>06 &middot; Try It Live</span>
+      <span>Zero Uploads Needed &middot; 3 Pre-Seeded German Houses</span>
+    </div>
+    <div>
+      <h2 style="font-size:48px; margin-bottom:28px;">Test VisitProof in 1 click right now.</h2>
+      <div class="grid-3" style="margin-bottom:28px;">
+        <div class="card" style="background:#1F1F1D; border-color:#33332F;">
+          <h3 style="color:#FAF9F7;">Mueller House</h3>
+          <p style="color:#D5D4CC;">Pre-analyzed (<strong>1 blocker</strong>). Inspect evidence quotes, bounding boxes, and Ask VisitProof instantly.</p>
+        </div>
+        <div class="card" style="background:#1F1F1D; border-color:#33332F;">
+          <h3 style="color:#FAF9F7;">Weber Residence</h3>
+          <p style="color:#D5D4CC;"><strong>Ready to check.</strong> Tap Check Visit to watch Gemini run live and refuse the flash-glare cabinet photo.</p>
+        </div>
+        <div class="card" style="background:#1F1F1D; border-color:#33332F;">
+          <h3 style="color:#FAF9F7;">Schmidt Villa</h3>
+          <p style="color:#D5D4CC;"><strong>Safe to leave (8/8).</strong> Test Reonic Handoff JSON export and Vonage Verify 2FA immediately.</p>
+        </div>
+      </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:28px; margin-top:4px;">
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <span class="code-pill" style="font-size:16px; padding:10px 16px;">Live App: https://visitproof-728129504519.europe-west3.run.app</span>
+          <span class="code-pill" style="font-size:16px; padding:10px 16px;">Repo: https://github.com/aerolalit/visitproof</span>
+        </div>
+        <div style="background:#FFFFFF; padding:14px; border-radius:20px; display:flex; align-items:center; gap:16px; color:#141413; shrink:0;">
+          <div style="width:132px; height:132px;"><svg style="width:132px;height:132px;display:block;" xmlns="http://www.w3.org/2000/svg" width="176" height="176" viewBox="0 0 35 35" shape-rendering="crispEdges"><path fill="#FFFFFF" d="M0 0h35v35H0z"/><path stroke="#141413" d="M1 1.5h7m3 0h1m1 0h2m1 0h1m1 0h1m1 0h1m6 0h7M1 2.5h1m5 0h1m1 0h2m2 0h1m3 0h1m1 0h2m1 0h1m2 0h1m1 0h1m5 0h1M1 3.5h1m1 0h3m1 0h1m1 0h3m1 0h1m1 0h2m3 0h1m2 0h1m3 0h1m1 0h3m1 0h1M1 4.5h1m1 0h3m1 0h1m1 0h1m1 0h3m1 0h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1M1 5.5h1m1 0h3m1 0h1m2 0h1m1 0h7m2 0h3m1 0h1m1 0h1m1 0h3m1 0h1M1 6.5h1m5 0h1m4 0h2m1 0h2m2 0h2m3 0h1m2 0h1m5 0h1M1 7.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M9 8.5h1m1 0h1m3 0h3m1 0h3m2 0h2M1 9.5h1m5 0h1m1 0h1m1 0h1m3 0h1m1 0h5m1 0h2m1 0h2m2 0h3M3 10.5h1m1 0h2m4 0h1m1 0h2m2 0h6m1 0h1m4 0h5M2 11.5h4m1 0h1m1 0h7m1 0h2m3 0h1m3 0h2m1 0h1m1 0h1M5 12.5h2m3 0h1m1 0h1m1 0h1m1 0h1m1 0h2m5 0h2m1 0h4M2 13.5h1m1 0h1m1 0h4m3 0h2m3 0h1m1 0h1m1 0h1m3 0h2m1 0h1M1 14.5h1m6 0h1m3 0h1m1 0h1m4 0h1m3 0h1m4 0h2m2 0h2M1 15.5h4m1 0h4m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m4 0h3m1 0h3M1 16.5h2m1 0h1m3 0h3m1 0h1m1 0h2m1 0h1m1 0h1m1 0h1m1 0h1m2 0h1m1 0h1m1 0h2m1 0h1M1 17.5h2m2 0h3m1 0h2m1 0h5m4 0h1m1 0h4m1 0h2m1 0h1m1 0h1M4 18.5h2m2 0h2m1 0h2m1 0h1m2 0h1m4 0h1m1 0h1m1 0h2m2 0h3M1 19.5h2m4 0h2m2 0h1m2 0h3m1 0h3m1 0h1m1 0h1m3 0h1m1 0h2M1 20.5h1m3 0h1m6 0h2m3 0h1m3 0h1m2 0h2m3 0h5M5 21.5h3m1 0h2m1 0h3m1 0h1m2 0h2m1 0h1m3 0h2m2 0h1m2 0h1M1 22.5h2m2 0h2m3 0h6m2 0h1m3 0h1m2 0h1m1 0h3M1 23.5h1m1 0h1m2 0h2m2 0h3m1 0h2m2 0h1m1 0h1m2 0h4m3 0h1m1 0h1M1 24.5h1m7 0h2m2 0h1m2 0h3m1 0h2m1 0h1m3 0h1m1 0h5M1 25.5h2m2 0h3m1 0h1m2 0h2m1 0h1m1 0h3m1 0h1m3 0h5m1 0h3M9 26.5h2m1 0h4m2 0h3m1 0h1m1 0h2m3 0h1m1 0h2M1 27.5h7m4 0h7m3 0h4m1 0h1m1 0h1m1 0h1m1 0h1M1 28.5h1m5 0h1m2 0h1m1 0h2m4 0h3m2 0h3m3 0h3m1 0h1M1 29.5h1m1 0h3m1 0h1m2 0h2m2 0h1m2 0h1m4 0h1m2 0h6m1 0h2M1 30.5h1m1 0h3m1 0h1m2 0h2m3 0h1m2 0h2m2 0h1m1 0h3m1 0h3m1 0h1M1 31.5h1m1 0h3m1 0h1m3 0h2m1 0h3m1 0h4m2 0h1m1 0h1m1 0h2m1 0h3M1 32.5h1m5 0h1m3 0h1m7 0h1m3 0h3m1 0h4M1 33.5h7m1 0h5m2 0h2m1 0h1m3 0h1m2 0h3m1 0h3"/></svg>
+</div>
+          <div style="max-width:150px;">
+            <div style="font-size:16px; font-weight:900; line-height:1.2;">Scan to try live</div>
+            <div style="font-size:13px; color:#5C5C57; margin-top:6px; line-height:1.35;">Open 3 pre-seeded German houses on your phone or laptop.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="footer">
+      <span>VisitProof &middot; Verified site visits before you leave.</span>
+      <span>Slide 7 / 7</span>
+    </div>
+  </section>
+
+</body>
+</html>
