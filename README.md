@@ -26,6 +26,40 @@ VisitProof takes unsorted site-visit photos and live voice/transcript notes, fil
 - **ClickHouse Cloud Real-Time AI Agent Observability:** `server/clickhouse.ts` streams every live Gemini analysis, photo quality gate verdict, Gradium Call Mode turn, and Vonage 2FA event asynchronously into a ClickHouse `MergeTree` table (`visitproof_events`) and queries live SQL aggregations (`count()`, `quantile(0.95)(latency_ms)`, photo gate pass/refusal rate, recent traces) inside the **Proof Board** tab (`/api/analytics`).
 - **Proof Board:** Built-in 4-visit benchmark (`eval/proof-board.ts` and `eval/proof-board-summary.json`) comparing the multi-step pipeline against a single plain prompt, including a modified conditional checklist and honest limits.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Client["Client Layer"]
+    PWA["React 19 PWA (Desktop & Mobile)"]
+    CAP["Guided Homeowner Photo Page"]
+  end
+
+  subgraph Server["Node 22 + TypeScript on Google Cloud Run"]
+    API["REST + SSE API (server/index.ts)"]
+    WS["Voice WebSocket Bridge (server/voice-ws.ts)"]
+    DET["Deterministic Reconciler & Gate (checklist, reconcile, gate)"]
+  end
+
+  subgraph AI["AI & Sponsor Services"]
+    GEM["Google Gemini (gemini-3.8-flash: Text, Vision, Audio)"]
+    GRAD["Gradium AI (24 kHz PCM WebSocket STT & TTS)"]
+    VON["Vonage (Verify 2FA OTP + Guided Link SMS)"]
+    CH["ClickHouse Cloud (MergeTree Events + Live SQL)"]
+  end
+
+  PWA -->|"REST / SSE"| API
+  CAP -->|"Signed HMAC-SHA256 Token"| API
+  PWA <-->|"24 kHz PCM Call Mode"| WS
+  API -->|"Parallel Segment Text + Photo Boxes + Gate"| GEM
+  GEM -->|"Structured JSON + Quotes"| DET
+  DET -->|"Blockers, Flags, Safe-to-Leave"| API
+  WS <-->|"Live Captions + Streaming Audio"| GRAD
+  API -->|"2FA Sign-Off & SMS Link"| VON
+  API -.->|"Async JSONEachRow Telemetry"| CH
+  CH -->|"Live p95 & Trace SQL"| API
+```
+
 ## Side-Challenge Technical Specifications
 
 Full engineering rationale and Architecture Decision Records (ADRs) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
