@@ -8,16 +8,64 @@ VisitProof uses a **hybrid AI + deterministic architecture**:
 - **Multimodal AI (`gemini-3.8-flash`)** handles perception and language understanding (transcript extraction, photo classification, bounding boxes, quality gating, audio speaker diarization, grounded voice Q&A, and spoken summaries).
 - **Deterministic TypeScript** handles schema loading, conditional visibility, conflict reconciliation, postponed-scope propagation, blocker ownership, and security tokens so business rules never hallucinate.
 
-```text
-React 19 PWA (Desktop + Mobile, client/src/App.tsx)
-  ├── REST + SSE Progress (/api/analyze, /api/photo-live, /api/visits, /api/analysis/clear)
-  ├── WebSocket (/ws/voice) ──> Gradium 24 kHz PCM STT & TTS (server/voice-ws.ts)
-  ├── Signed Homeowner Link (/capture.html?token=...) ──> HMAC-SHA256 + Live Photo Gate
-  └── Node 22 + TypeScript Server (server/index.ts, Cloud Run europe-west3)
-        ├── Google Gemini (server/gemini.ts, transcript.ts, photos.ts, gradium.ts)
-        ├── Deterministic Reconciler & Gate (server/checklist.ts, reconcile.ts, gate.ts)
-        ├── Vonage Verify 2FA + SMS (server/vonage.ts)
-        └── ClickHouse Cloud MergeTree Telemetry + Live SQL (server/clickhouse.ts)
+```mermaid
+flowchart LR
+  subgraph Client["Client Layer"]
+    PWA["React 19 PWA (Desktop & Mobile)"]
+    CAP["Guided Homeowner Photo Page"]
+  end
+
+  subgraph Server["Node 22 + TypeScript on Google Cloud Run"]
+    API["REST + SSE API (server/index.ts)"]
+    WS["Voice WebSocket Bridge (server/voice-ws.ts)"]
+    DET["Deterministic Reconciler & Gate (checklist, reconcile, gate)"]
+  end
+
+  subgraph AI["AI & Sponsor Services"]
+    GEM["Google Gemini (gemini-3.8-flash: Text, Vision, Audio)"]
+    GRAD["Gradium AI (24 kHz PCM WebSocket STT & TTS)"]
+    VON["Vonage (Verify 2FA OTP + Guided Link SMS)"]
+    CH["ClickHouse Cloud (MergeTree Events + Live SQL)"]
+  end
+
+  PWA -->|"REST / SSE"| API
+  CAP -->|"Signed HMAC-SHA256 Token"| API
+  PWA <-->|"24 kHz PCM Call Mode"| WS
+  API -->|"Parallel Segment Text + Photo Boxes + Gate"| GEM
+  GEM -->|"Structured JSON + Quotes"| DET
+  DET -->|"Blockers, Flags, Safe-to-Leave"| API
+  WS <-->|"Live Captions + Streaming Audio"| GRAD
+  API -->|"2FA Sign-Off & SMS Link"| VON
+  API -.->|"Async JSONEachRow Telemetry"| CH
+  CH -->|"Live p95 & Trace SQL"| API
+```
+
+### Live Site-Visit Processing Flow
+
+```mermaid
+sequenceDiagram
+  actor Consultant
+  participant App as VisitProof Server (Cloud Run)
+  participant Gemini as Google Gemini (3.8-flash)
+  participant Gate as Deterministic Reconciler & Gate
+  participant Vonage as Vonage (SMS & Verify 2FA)
+  participant CH as ClickHouse Cloud
+
+  Consultant->>App: Upload photos + transcript (or tap Check Visit)
+  par Parallel Transcript Segments
+    App->>Gemini: Extract checklist items + verbatim quotes
+  and Parallel Vision Analysis
+    App->>Gemini: Classify slots + bounding boxes + quality check
+  end
+  Gemini-->>App: Strict schema JSON candidates + photo verdicts
+  App->>Gate: Apply conditionalAction rules, conflict check, owner grouping
+  Gate-->>Consultant: Coral Gate (Blockers by owner) or Emerald Gate (Safe to leave)
+  App-->>CH: Async JSONEachRow telemetry (latency, tokens, pass/refuse)
+  Consultant->>App: Generate Homeowner Link / Send SMS
+  App->>Vonage: Send signed expiring link via SMS
+  Consultant->>App: Sign Off (2FA) on Safe-to-Leave Handoff
+  App->>Vonage: Trigger & verify 6-digit SMS OTP
+  Vonage-->>Consultant: Access granted (Reonic Handoff unlocked)
 ```
 
 ---
