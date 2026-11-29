@@ -205,40 +205,81 @@ export function createServer(options: ServerOptions = {}): http.Server {
   const captureSecret = randomBytes(32);
   const manager = new VisitManager(checklistPath, persistPath);
   const ready = manager.init().then(async () => {
-    // Pre-seed the default Mueller House demo visit on first boot so judges immediately see photos, transcript, evidence, and blockers.
-    const defaultVisit = manager.getStateById("mueller-house");
-    if (
-      defaultVisit &&
-      defaultVisit.photos.length === 0 &&
-      !defaultVisit.transcript &&
-      defaultVisit.items.some((i) => i.id === "sample-tile-type")
-    ) {
+    async function seedVisitIfEmpty(
+      visit: VisitState | null,
+      opts: { transcriptFile?: string; photosDirPath?: string; analysisFile?: string; photoList?: string }
+    ): Promise<void> {
+      if (
+        !visit ||
+        visit.photos.length > 0 ||
+        visit.transcript ||
+        !visit.items.some((i) => i.id === "sample-tile-type")
+      ) {
+        return;
+      }
       try {
-        if (transcriptPath && existsSync(transcriptPath)) {
-          const rawTranscript = JSON.parse(await readFile(transcriptPath, "utf8")) as unknown;
-          await defaultVisit.setTranscript(validateTranscript(rawTranscript));
+        if (opts.transcriptFile && existsSync(opts.transcriptFile)) {
+          const rawTranscript = JSON.parse(await readFile(opts.transcriptFile, "utf8")) as unknown;
+          await visit.setTranscript(validateTranscript(rawTranscript));
         }
-        const seedPaths = await loadDemoPhotoPaths(photoListPath, photosDir);
+        const seedPaths = await loadDemoPhotoPaths(opts.photoList, opts.photosDirPath);
         if (seedPaths.length > 0) {
           const seedPhotos: StoredPhoto[] = seedPaths.map((p) => ({
             id: randomUUID(),
             file: sanitizeFilename(basename(p), `${randomUUID()}.jpg`),
             path: p,
           }));
-          await defaultVisit.replacePhotos(seedPhotos);
+          await visit.replacePhotos(seedPhotos);
         }
-        if (existsSync(defaultSeedAnalysis)) {
-          const seed = JSON.parse(await readFile(defaultSeedAnalysis, "utf8")) as {
+        if (opts.analysisFile && existsSync(opts.analysisFile)) {
+          const seed = JSON.parse(await readFile(opts.analysisFile, "utf8")) as {
             transcriptCandidates: Candidate[];
             transcriptFlags: Flag[];
             photoAnalyses: PhotoAnalysis[];
             timings: Record<string, number>;
           };
-          await defaultVisit.setAnalysisResults(seed);
+          await visit.setAnalysisResults(seed);
         }
       } catch {
-        // Non-fatal: continue with unseeded default visit.
+        // Non-fatal: continue if seed files are missing.
       }
+    }
+
+    // 1) Mueller House: pre-analyzed with 1 remaining blocker (instant inspection)
+    await seedVisitIfEmpty(manager.getStateById("mueller-house"), {
+      transcriptFile: transcriptPath,
+      photosDirPath: photosDir,
+      photoList: photoListPath,
+      analysisFile: defaultSeedAnalysis,
+    });
+
+    // 2) Weber Residence: photos (including glare/closed-door bad photo) + transcript loaded, un-analyzed (1-click live Gemini run)
+    const weberDir = resolve("samples/scenarios/weber");
+    if (existsSync(weberDir) && manager.getActiveState().items.some((i) => i.id === "sample-tile-type")) {
+      const weber = await manager.ensureVisit(
+        "weber-residence",
+        "Weber Residence",
+        "Berlin-Pankow · Ready for live AI check"
+      );
+      await seedVisitIfEmpty(weber, {
+        transcriptFile: join(weberDir, "transcript.json"),
+        photosDirPath: join(weberDir, "photos"),
+      });
+    }
+
+    // 3) Schmidt Villa: complete 8/8 Safe-to-leave visit (instant Reonic Handoff + Vonage 2FA test)
+    const schmidtDir = resolve("samples/scenarios/schmidt");
+    if (existsSync(schmidtDir) && manager.getActiveState().items.some((i) => i.id === "sample-tile-type")) {
+      const schmidt = await manager.ensureVisit(
+        "schmidt-villa",
+        "Schmidt Villa",
+        "Potsdam · Complete Safe-to-Leave visit"
+      );
+      await seedVisitIfEmpty(schmidt, {
+        transcriptFile: join(schmidtDir, "transcript.json"),
+        photosDirPath: join(schmidtDir, "photos"),
+        analysisFile: join(schmidtDir, "seed-analysis.json"),
+      });
     }
   });
   const activeState = (): VisitState => manager.getActiveState();
@@ -627,6 +668,19 @@ export function createServer(options: ServerOptions = {}): http.Server {
           visit: meta,
           visits: manager.listVisits(),
           state: { ...st.toPublicState(), activeVisit: manager.getActiveMeta() },
+        });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/analysis/clear") {
+        const st = activeState();
+        if (st.running) {
+          throw new HttpError(409, "Analysis is currently running");
+        }
+        await st.clearAnalysis();
+        sendJson(res, 200, {
+          visits: manager.listVisits(),
+          state: withActiveMeta(st),
         });
         return;
       }

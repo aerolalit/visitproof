@@ -20,6 +20,7 @@ import {
   PhoneOff,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Share2,
   Shield,
@@ -531,6 +532,25 @@ export default function App() {
       showToast(`Started visit for ${body.visit?.clientName || "client"}`);
     } catch {
       showToast("Network error creating visit");
+    }
+  };
+
+  const clearAnalysis = async () => {
+    if (analyzing) return;
+    try {
+      const res = await fetch("/api/analysis/clear", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Could not clear analysis");
+        return;
+      }
+      const out = (await res.json()) as { visits?: { visits: VisitListItem[] }; state: PublicState };
+      setData(out.state);
+      if (out.visits?.visits) setVisits(out.visits.visits);
+      setSelectedItemId(null);
+      showToast("Analysis cleared. Tap Check Visit to run Gemini live.");
+    } catch {
+      showToast("Could not clear analysis");
     }
   };
 
@@ -1696,9 +1716,15 @@ export default function App() {
                         </div>
                       </div>
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border shrink-0 ${
-                        !started ? "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]" : isGreen ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]" : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
+                        !started
+                          ? "bg-[#F6F6F4] text-[#6E6D66] border-[#E4E4DF]"
+                          : v.readyCount === 0
+                            ? "bg-[#FEF6E7] text-[#9A6400] border-[#F6DFB0]"
+                            : isGreen
+                              ? "bg-[#EEF7F2] text-[#1E7F4E] border-[#BCE0CC]"
+                              : "bg-[#FDF2F1] text-[#C8372D] border-[#F5C6C2]"
                       }`}>
-                        {!started ? "New" : isGreen ? "Safe" : `${v.blockersCount} left`}
+                        {!started ? "New" : v.readyCount === 0 ? "Ready to check" : isGreen ? "Safe" : `${v.blockersCount} left`}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-[#6E6D66] pt-2.5 border-t border-[#EFEFEA] tabular-nums">
@@ -1713,7 +1739,7 @@ export default function App() {
             <div className="p-4 rounded-2xl bg-white border border-dashed border-[#D5D4CC] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold">Want to watch the live AI pipeline?</div>
-                <div className="text-xs text-[#6E6D66]">Tap Mueller House above to inspect immediately, or re-run Gemini live on the sample visit (~15s).</div>
+                <div className="text-xs text-[#6E6D66]">Open Weber Residence to run Gemini live in 1 tap, inspect Mueller or Schmidt immediately, or start a new visit below.</div>
               </div>
               <button
                 type="button"
@@ -1854,6 +1880,19 @@ export default function App() {
                           </h2>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {(metrics.ready > 0 || (data?.flags.length ?? 0) > 0) && (
+                            <button
+                              type="button"
+                              disabled={analyzing}
+                              onClick={clearAnalysis}
+                              aria-label="Clear analysis"
+                              title="Clear analysis to re-run Gemini fresh"
+                              className="h-8 px-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold flex items-center gap-1 active:scale-95 transition disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span className="hidden sm:inline">Reset</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={speakBlockers}

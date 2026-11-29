@@ -1,0 +1,35 @@
+{
+  "meetingName": "Schmidt Villa (Potsdam-Babelsberg): Gas Boiler to Heat Pump + PV",
+  "segments": [
+    {
+      "timeSeconds": 10,
+      "speaker": "Consultant",
+      "text": "Good afternoon Mrs. Schmidt. Let us review your utility room, electrical cabinet, and roof to finalize the heat pump and PV package."
+    },
+    {
+      "timeSeconds": 25,
+      "speaker": "Homeowner",
+      "text": "Welcome. We have a 2016 Vaillant ecoTEC gas condensing boiler on the wall with a hot water storage tank right underneath it. No instantaneous water heaters anywhere in the house."
+    },
+    {
+      "timeSeconds": 54,
+      "speaker": "Consultant",
+      "text": "Perfect, hot water storage tank only. I also got a sharp photo of the Vaillant nameplate showing 20 kW and 2016."
+    },
+    {
+      "timeSeconds": 75,
+      "speaker": "Homeowner",
+      "text": "Great. Our roof uses dark grey Frankfurt pan tiles with a 30 degree pitch from the builder plans, and the front gravel courtyard is completely open for scaffolding."
+    },
+    {
+      "timeSeconds": 108,
+      "speaker": "Consultant",
+      "text": "I measured the outdoor heat pump spot on the garden side with the laser. It is 8.40 metres to the neighbouring house, so comfortably in the 5 to 10 metre range."
+    },
+    {
+      "timeSeconds": 140,
+      "speaker": "Consultant",
+      "text": "And looking inside your modern meter cabinet, you already have a digital smart meter, surge protection, and plenty of spare DIN-rail space. No meter cabinet replacement needed."
+    }
+  ]
+}

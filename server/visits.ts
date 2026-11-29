@@ -112,6 +112,23 @@ export class VisitManager {
     return first;
   }
 
+  async ensureVisit(id: string, clientName: string, subtitle: string): Promise<VisitState> {
+    const existing = this.states.get(id);
+    if (existing) return existing;
+    const meta: VisitMeta = {
+      id,
+      clientName: clientName.trim().slice(0, 80) || "Site Visit",
+      subtitle: subtitle.trim().slice(0, 100) || "Site visit",
+      createdAt: new Date().toISOString(),
+    };
+    const st = new VisitState(this.checklistPath, join(this.baseDir, `${id}.json`));
+    if (this.checklistPath) await st.init();
+    this.metas.push(meta);
+    this.states.set(id, st);
+    await this.saveIndex();
+    return st;
+  }
+
   async createVisit(clientName: string, subtitle = "Site visit"): Promise<VisitMeta> {
     const id = randomUUID().slice(0, 8);
     const meta: VisitMeta = {

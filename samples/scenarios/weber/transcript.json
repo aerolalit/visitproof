@@ -1,0 +1,50 @@
+{
+  "meetingName": "Weber Residence (Berlin-Pankow): Oil Boiler to Heat Pump + PV",
+  "segments": [
+    {
+      "timeSeconds": 8,
+      "speaker": "Consultant",
+      "text": "Good morning Mr. Weber, thanks for walking me through the house today. Let us check the heating room, meter cabinet, and roof so we have everything ready for your heat pump and solar quote."
+    },
+    {
+      "timeSeconds": 24,
+      "speaker": "Homeowner",
+      "text": "Happy to help. Down here in the cellar we still have our 1998 Viessmann oil boiler with a hot water storage tank next to it. Upstairs in the guest bathroom there is also a small electric instantaneous water heater under the sink."
+    },
+    {
+      "timeSeconds": 52,
+      "speaker": "Consultant",
+      "text": "Got it, both a hot water storage tank and an electric instantaneous water heater. And outside on the roof, is there any solar PV installed yet?"
+    },
+    {
+      "timeSeconds": 68,
+      "speaker": "Homeowner",
+      "text": "No solar yet. The roof has red clay pantiles in good shape, and the front driveway is wide open so scaffolding is no problem at all. I think the roof pitch is around 42 degrees."
+    },
+    {
+      "timeSeconds": 98,
+      "speaker": "Consultant",
+      "text": "Let us step outside to check the outdoor heat pump location along the side wall. How far is it from here to your neighbour's building?"
+    },
+    {
+      "timeSeconds": 112,
+      "speaker": "Homeowner",
+      "text": "I would guess about six metres, maybe a bit more."
+    },
+    {
+      "timeSeconds": 128,
+      "speaker": "Consultant",
+      "text": "Let me verify with the laser meter. It reads 3.80 metres to the neighbour's wall, so that is under five metres and we need to flag acoustic clearance."
+    },
+    {
+      "timeSeconds": 162,
+      "speaker": "Consultant",
+      "text": "Back inside at the electrical meter cabinet, this panel is quite old with mechanical meters. Whether it needs a full replacement, I am not sure yet, our master electrician will need to inspect it."
+    },
+    {
+      "timeSeconds": 195,
+      "speaker": "Homeowner",
+      "text": "Oh wait, I just pulled up the roofer's invoice from when we replaced the skylight. It clearly says the roof pitch is 35 degrees, not 42."
+    }
+  ]
+}
