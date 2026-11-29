@@ -4,7 +4,11 @@
 
 **Live PWA demo (Google Cloud Run, `europe-west3`):** https://visitproof-728129504519.europe-west3.run.app
 
-Open the live URL and tap **Mueller House** to explore immediately with zero uploads (pre-seeded with 3 public Wikimedia Commons site photos, 9 synthetic transcript turns, verbatim evidence quotes, photo highlight boxes, 2 risk flags, and 1 remaining photo blocker).
+Open the live URL to explore **3 pre-seeded German house visits** immediately with zero uploads:
+- **Mueller House** (`Not yet: 1 blocker`): realistic oil boiler, open meter cabinet, and roof photos, 9 transcript turns, verbatim quotes, photo bounding boxes, and 2 risk flags.
+- **Weber Residence** (`Ready to check`): 4 photos (including a closed-door flash-glare meter cabinet photo) + 9 transcript turns ready for a 1-tap live Gemini run and photo quality gate refusal.
+- **Schmidt Villa** (`Safe to leave`, `8/8 ready`): complete visit unlocking Reonic Handoff, JSON export, and Vonage 2FA sign-off.
+- Tap **Reset** on any analyzed house to clear its analysis and re-run Gemini live anytime.
 
 VisitProof takes unsorted site-visit photos and live voice/transcript notes, fills any Reonic-schema checklist with grounded evidence, and tells the consultant on their phone whether they are clear to leave. A wrong, blurry, or incomplete photo is refused on the spot with a plain retake reason.
 
@@ -41,7 +45,7 @@ Deterministic stages (`server/checklist.ts`, `server/reconcile.ts`, `server/gate
 
 - **Transcript benchmark (3 visits, `gemini-3.8-flash` low thinking):** `69/69` Radio/Checkbox items and `47/47` conversation traps in `12 to 14 s` (`0` wrong filled, `0` dropped quotes).
 - **Capture photo gate (8 hand-picked test cases):** `8/8` expected verdicts; refusals in `3.5 to 4.9 s`, accepts in `5.0 to 8.3 s`.
-- **Automated test suite:** `20/20` unit tests passing (`npm test`) plus full Playwright E2E checks across Mobile (`390x844`) and Desktop (`1280x800`) with `0` console/page errors and `0` horizontal overflow.
+- **Automated test suite:** `21/21` unit tests passing (`npm test`) plus full Playwright E2E checks across Mobile (`390x844`) and Desktop (`1280x800`) with `0` console/page errors and `0` horizontal overflow.
 - **4-Visit Proof Board (`eval/proof-board-summary.json`):**
 
 | Visit | Pipeline (choices / traps / time) | Plain prompt (choices / traps / time) | Domain checks |
@@ -67,7 +71,7 @@ Deterministic stages (`server/checklist.ts`, `server/reconcile.ts`, `server/gate
 
 ## Setup and Usage
 
-Requires Node 22+ and `GEMINI_API_KEY` (plus optional `GRADIUM_API_KEY` for voice and `VONAGE_API_KEY` / `VONAGE_API_SECRET` for SMS & 2FA).
+Requires Node 22+ and `GEMINI_API_KEY` (plus optional `GRADIUM_API_KEY` for voice, `VONAGE_API_KEY` / `VONAGE_API_SECRET` for SMS & 2FA, and `CLICKHOUSE_URL` / `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` for live SQL observability).
 
 ```bash
 npm install
